@@ -229,7 +229,7 @@ describe("compatibility matrix cell evidence", () => {
     }
   });
 
-  it("matches the recorded LedgerEntry incompatibilities for the exact release and pack refs", () => {
+  it("matches the recorded ScVal and LedgerEntry incompatibilities for the exact release and pack refs", () => {
     const matrixJson = buildMatrix(["v0.1.1", "v0.2.0"], ["main"]);
     const artifactRoot = temporaryDirectory();
     const expectations = JSON.parse(readFileSync("docs/compat-expectations.json", "utf8"));
@@ -239,7 +239,7 @@ describe("compatibility matrix cell evidence", () => {
       createArtifact(artifactRoot, cell, {
         exitCode: isV011 ? "3" : "4",
         stderr: isV011
-          ? 'error: xdr error: invalid xdr fixture body in fixtures/protocol-28/xdr/ledger-entry/p28-xdr-ledger-entry-account-truncated.toml: unsupported XDR type name "LedgerEntry": supported types are: StellarValue, ContractExecutable'
+          ? 'error: xdr error: invalid xdr fixture body in fixtures/protocol-30/xdr/sc-val/p30-xdr-sc-val-empty-vec.toml: unsupported XDR type name "ScVal": supported types are: StellarValue, ContractExecutable'
           : 'error: invalid fixture: invalid xdr fixture body in fixtures/protocol-28/xdr/ledger-entry/p28-xdr-ledger-entry-account-truncated.toml: unsupported XDR type name "LedgerEntry": supported types are: StellarValue, ContractExecutable, ScVal',
       });
     }
