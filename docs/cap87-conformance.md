@@ -15,7 +15,7 @@ Protocol 30 CAP-87 ML-DSA signature verification:
 
 The workflow:
 
-1. Runs the Engine's standalone Soroban `Env` test harness, which invokes
+1. Runs the Engine's standalone Soroban `Env` test harness (24 scenarios), which invokes
    the Protocol 30 host functions `ml_dsa_44_verify`,
    `ml_dsa_65_verify`, and `ml_dsa_87_verify`.
 2. Runs the seed-free Fixtures verifier tests.
