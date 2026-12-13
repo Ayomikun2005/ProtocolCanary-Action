@@ -1,0 +1,48 @@
+# CAP-87 conformance in ProtocolCanary-Action
+
+The Action repository runs a dedicated **local conformance** workflow for
+Protocol 30 CAP-87 ML-DSA signature verification:
+
+- Workflow: [CAP-87 Local Conformance](../.github/workflows/cap87-conformance.yml)
+- Engine source: `StellarCanary/Protocol-Canary`, merge commit
+  `a25a2338dc417ea4c90c405d6bfe796ec2d6af0b`.
+- Fixtures source: `StellarCanary/ProtocolCanary-Fixtures`, merge commit
+  `734eb11a279e204c327b6e1094e0fcf6bf9ddc76`.
+- Rust toolchain: 1.91.0, required by the isolated Soroban SDK 30 test harness.
+  The Engine workspace MSRV remains Rust 1.88.0.
+
+## Evidence collected
+
+The workflow:
+
+1. Runs the Engine's standalone Soroban `Env` test harness, which invokes
+   the Protocol 30 host functions `ml_dsa_44_verify`,
+   `ml_dsa_65_verify`, and `ml_dsa_87_verify`.
+2. Runs the seed-free Fixtures verifier tests.
+3. Independently verifies all 24 public vectors (eight per parameter set).
+4. Runs formatting and Clippy checks for both Rust test tools.
+5. Publishes a GitHub Actions job summary with the result of each check.
+
+The public vector verification does not require or read the disposable
+generation seed. The test harness uses deterministic test-only signing
+seeds; it does not use wallet keys or production credentials.
+
+## Conformance boundary
+
+A passing workflow establishes local Soroban host-function conformance for
+the pinned Engine test harness and cryptographic agreement with the pinned
+public vector corpus.
+
+It does **not** establish live Stellar network compatibility. The workflow
+does not contact RPC, deploy a contract, create accounts, sign transactions
+for submission, or broadcast transactions. Live RPC simulation remains
+separate and requires a verified deployed Protocol 30 test contract exposing
+the three ML-DSA verification methods.
+
+## Updating pinned sources
+
+When either upstream repository changes its CAP-87 harness or corpus, review
+the change and update the corresponding full commit SHA in
+`.github/workflows/cap87-conformance.yml`. Do not replace the pins with a
+moving branch name. Confirm the new source revision contains the expected
+test harness or verifier before updating the pin.
