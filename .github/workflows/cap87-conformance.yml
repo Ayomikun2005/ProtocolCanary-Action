@@ -1,0 +1,111 @@
+name: CAP-87 Local Conformance
+
+# This workflow exercises Protocol 30 ML-DSA host functions in a local
+# Soroban Env and independently verifies the public fixture corpus.
+# It does not contact Stellar RPC, deploy contracts, sign transactions,
+# or establish live-network compatibility.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cap87-local-conformance:
+    name: CAP-87 local host and vector conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout Action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # Pin the exact merged source revisions tested by this workflow.
+      - name: Checkout Protocol-Canary Engine
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: StellarCanary/Protocol-Canary
+          ref: a25a2338dc417ea4c90c405d6bfe796ec2d6af0b
+          path: engine
+          persist-credentials: false
+
+      - name: Checkout ProtocolCanary Fixtures
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: StellarCanary/ProtocolCanary-Fixtures
+          ref: 734eb11a279e204c327b6e1094e0fcf6bf9ddc76
+          path: fixtures
+          persist-credentials: false
+
+      - name: Install Rust 1.91.0
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.91.0
+          components: rustfmt, clippy
+
+      - name: Check Engine CAP-87 formatting
+        id: engine-fmt
+        run: cargo fmt --manifest-path engine/tests/cap87-env/Cargo.toml -- --check
+
+      - name: Run Engine CAP-87 Soroban Env tests
+        id: engine-tests
+        run: cargo test --manifest-path engine/tests/cap87-env/Cargo.toml --test cap87_ml_dsa_env
+
+      - name: Run Engine CAP-87 Clippy
+        id: engine-clippy
+        run: cargo clippy --manifest-path engine/tests/cap87-env/Cargo.toml --all-targets -- -D warnings
+
+      - name: Check Fixtures CAP-87 formatting
+        id: fixtures-fmt
+        run: cargo fmt --manifest-path fixtures/tools/ml-dsa-vectors/Cargo.toml -- --check
+
+      - name: Run Fixtures verifier tests
+        id: fixtures-tests
+        run: cargo test --manifest-path fixtures/tools/ml-dsa-vectors/Cargo.toml --bin verify
+
+      - name: Run Fixtures CAP-87 Clippy
+        id: fixtures-clippy
+        run: cargo clippy --manifest-path fixtures/tools/ml-dsa-vectors/Cargo.toml --all-targets -- -D warnings
+
+      - name: Independently verify all public CAP-87 vectors
+        id: vectors
+        env:
+          ML_DSA_VECTOR_SEED_HEX: ""
+        run: |
+          unset ML_DSA_VECTOR_SEED_HEX
+          cargo run --manifest-path fixtures/tools/ml-dsa-vectors/Cargo.toml --bin verify -- fixtures/tests/vectors/cap-0087
+
+      - name: Publish CAP-87 conformance classification
+        if: always()
+        env:
+          ENGINE_FMT: ${{ steps.engine-fmt.outcome }}
+          ENGINE_TESTS: ${{ steps.engine-tests.outcome }}
+          ENGINE_CLIPPY: ${{ steps.engine-clippy.outcome }}
+          FIXTURES_FMT: ${{ steps.fixtures-fmt.outcome }}
+          FIXTURES_TESTS: ${{ steps.fixtures-tests.outcome }}
+          FIXTURES_CLIPPY: ${{ steps.fixtures-clippy.outcome }}
+          VECTORS: ${{ steps.vectors.outcome }}
+        shell: bash
+        run: |
+          {
+            echo "## CAP-87 local conformance"
+            echo ""
+            echo "| Evidence | Result |"
+            echo "|---|---|"
+            echo "| Engine Soroban Env tests (27 scenarios) | ${ENGINE_TESTS} |"
+            echo "| Engine formatting | ${ENGINE_FMT} |"
+            echo "| Engine Clippy | ${ENGINE_CLIPPY} |"
+            echo "| Fixtures verifier tests | ${FIXTURES_TESTS} |"
+            echo "| Fixtures formatting | ${FIXTURES_FMT} |"
+            echo "| Fixtures Clippy | ${FIXTURES_CLIPPY} |"
+            echo "| Independent public-vector verification (24 vectors) | ${VECTORS} |"
+            echo ""
+            echo "**Classification:** local Protocol 30 Soroban host-function and public-vector conformance only."
+            echo ""
+            echo "**Live network compatibility:** NOT TESTED. This workflow does not call Stellar RPC, deploy a contract, sign a transaction, or submit/broadcast a transaction."
+          } >> "$GITHUB_STEP_SUMMARY"
