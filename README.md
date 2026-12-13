@@ -760,7 +760,7 @@ Action and will be called out here explicitly.
 - Only Protocol 28 has fixtures published upstream in
   [`StellarCanary/ProtocolCanary-Fixtures`](https://github.com/StellarCanary/ProtocolCanary-Fixtures)
   at this time.
-- Network-dependent checks (RPC, Soroban) can fail if the configured RPC
+- CAP-87 local host-function and public-vector conformance is checked by the dedicated [CAP-87 Local Conformance workflow](.github/workflows/cap87-conformance.yml); see [its evidence boundary](docs/cap87-conformance.md). This is local conformance, not live Stellar network compatibility.\n- Network-dependent checks (RPC, Soroban) can fail if the configured RPC
   endpoint is temporarily unavailable — that is a real result, not an
   Action bug.
 - A passing result means the declared compatibility assertions for the
