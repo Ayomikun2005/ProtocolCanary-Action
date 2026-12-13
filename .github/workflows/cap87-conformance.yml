@@ -97,7 +97,7 @@ jobs:
             echo ""
             echo "| Evidence | Result |"
             echo "|---|---|"
-            echo "| Engine Soroban Env tests (27 scenarios) | ${ENGINE_TESTS} |"
+            echo "| Engine Soroban Env tests (24 scenarios) | ${ENGINE_TESTS} |"
             echo "| Engine formatting | ${ENGINE_FMT} |"
             echo "| Engine Clippy | ${ENGINE_CLIPPY} |"
             echo "| Fixtures verifier tests | ${FIXTURES_TESTS} |"
