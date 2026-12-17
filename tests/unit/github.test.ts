@@ -315,3 +315,28 @@ describe("githubFetch", () => {
     });
   });
 });
+
+describe("githubFetch token and URL message hardening (#863)", () => {
+  it("does not send an Authorization header for empty, whitespace, or control-char tokens", async () => {
+    for (const token of ["", "   ", "bad\ntoken", "bad\u0000token"]) {
+      vi.mocked(https.get).mockImplementationOnce((_url, _options, callback) => {
+        const response = new FakeResponse(200);
+        callback?.(response as never);
+        queueMicrotask(() => {
+          response.emit("data", Buffer.from("ok"));
+          response.emit("end");
+        });
+        return new FakeRequest() as never;
+      });
+      await githubFetch("https://api.github.com/repos/o/r", token);
+      const options = vi.mocked(https.get).mock.calls.at(-1)?.[1] as { headers?: Record<string, string> };
+      expect(options.headers?.Authorization).toBeUndefined();
+    }
+  });
+
+  it("redacts credentials and query values from GitHubRequestError messages", async () => {
+    const error = await githubFetch("https://api.github.com/repos/o/r?token=supersecret").catch((e) => e);
+    expect(error).toBeInstanceOf(GitHubRequestError);
+    expect(String(error)).not.toContain("supersecret");
+  });
+});
