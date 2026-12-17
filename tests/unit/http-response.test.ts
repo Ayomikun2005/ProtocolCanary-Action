@@ -112,13 +112,13 @@ describe("consumeResponse validation edge cases (#865)", () => {
   });
 
   it("rejects array-valued content-length headers unless they contain one valid value", async () => {
-    const multiple = response({ "content-length": ["2", "3"] });
+    const multiple = response({ "content-length": ["2", "3"] } as unknown as IncomingMessage["headers"]);
     await expect(
       consumeResponse(multiple as unknown as IncomingMessage, "https://example.test/body", 100, vi.fn()),
     ).rejects.toThrow(/Content-Length/);
     expect(multiple.destroy).toHaveBeenCalledOnce();
 
-    const single = response({ "content-length": ["2"] });
+    const single = response({ "content-length": ["2"] } as unknown as IncomingMessage["headers"]);
     const pending = consumeResponse(
       single as unknown as IncomingMessage,
       "https://example.test/body",
