@@ -10,6 +10,17 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      engine-ref:
+        description: "Engine branch, tag, or full commit SHA (empty uses the pinned SHA; manual dispatch only)"
+        required: false
+        default: ""
+        type: string
+      fixtures-ref:
+        description: "Fixtures branch, tag, or full commit SHA (empty uses the pinned SHA; manual dispatch only)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -20,17 +31,40 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      - name: Validate manual refs
+        shell: bash
+        env:
+          ENGINE_REF_INPUT: ${{ inputs['engine-ref'] }}
+          FIXTURES_REF_INPUT: ${{ inputs['fixtures-ref'] }}
+        run: |
+          set -euo pipefail
+          validate_ref() {
+            local name="$1"
+            local value="$2"
+            if [ -z "$value" ]; then
+              return 0
+            fi
+            if [[ ! "$value" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || \
+               [[ "$value" == *".."* ]] || [[ "$value" == *"//"* ]] || [[ "$value" == */ ]]; then
+              echo "::error::Invalid ${name} value '${value}'. Expected a branch, tag, or full commit SHA using only letters, digits, '.', '_', '/' or '-'."
+              exit 1
+            fi
+          }
+          validate_ref "engine-ref" "$ENGINE_REF_INPUT"
+          validate_ref "fixtures-ref" "$FIXTURES_REF_INPUT"
+
       - name: Checkout Action
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
-      # Pin the exact merged source revisions tested by this workflow.
+      # Default to the exact merged source revisions. Manual dispatch may
+      # override them for investigative runs; PR/push runs always use the pins.
       - name: Checkout Protocol-Canary Engine
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: StellarCanary/Protocol-Canary
-          ref: a25a2338dc417ea4c90c405d6bfe796ec2d6af0b
+          ref: ${{ inputs['engine-ref'] || 'a25a2338dc417ea4c90c405d6bfe796ec2d6af0b' }}
           path: engine
           persist-credentials: false
 
@@ -38,9 +72,26 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: StellarCanary/ProtocolCanary-Fixtures
-          ref: 734eb11a279e204c327b6e1094e0fcf6bf9ddc76
+          ref: ${{ inputs['fixtures-ref'] || '734eb11a279e204c327b6e1094e0fcf6bf9ddc76' }}
           path: fixtures
           persist-credentials: false
+
+      - name: Resolve tested revisions
+        id: revisions
+        shell: bash
+        env:
+          REQUESTED_ENGINE_REF: ${{ inputs['engine-ref'] || 'a25a2338dc417ea4c90c405d6bfe796ec2d6af0b' }}
+          REQUESTED_FIXTURES_REF: ${{ inputs['fixtures-ref'] || '734eb11a279e204c327b6e1094e0fcf6bf9ddc76' }}
+        run: |
+          set -euo pipefail
+          engine_sha="$(git -C engine rev-parse --verify HEAD)"
+          fixtures_sha="$(git -C fixtures rev-parse --verify HEAD)"
+          {
+            echo "engine_sha=${engine_sha}"
+            echo "fixtures_sha=${fixtures_sha}"
+            echo "requested_engine_ref=${REQUESTED_ENGINE_REF}"
+            echo "requested_fixtures_ref=${REQUESTED_FIXTURES_REF}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Install Rust 1.91.0
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -83,6 +134,10 @@ jobs:
       - name: Publish CAP-87 conformance classification
         if: always()
         env:
+          REQUESTED_ENGINE_REF: ${{ inputs['engine-ref'] || 'a25a2338dc417ea4c90c405d6bfe796ec2d6af0b' }}
+          REQUESTED_FIXTURES_REF: ${{ inputs['fixtures-ref'] || '734eb11a279e204c327b6e1094e0fcf6bf9ddc76' }}
+          ENGINE_SHA: ${{ steps.revisions.outputs.engine_sha }}
+          FIXTURES_SHA: ${{ steps.revisions.outputs.fixtures_sha }}
           ENGINE_FMT: ${{ steps.engine-fmt.outcome }}
           ENGINE_TESTS: ${{ steps.engine-tests.outcome }}
           ENGINE_CLIPPY: ${{ steps.engine-clippy.outcome }}
@@ -94,6 +149,11 @@ jobs:
         run: |
           {
             echo "## CAP-87 local conformance"
+            echo ""
+            echo "| Revision | Requested ref | Resolved commit |"
+            echo "|---|---|---|"
+            echo "| Engine | \`${REQUESTED_ENGINE_REF}\` | \`${ENGINE_SHA:-unavailable}\` |"
+            echo "| Fixtures | \`${REQUESTED_FIXTURES_REF}\` | \`${FIXTURES_SHA:-unavailable}\` |"
             echo ""
             echo "| Evidence | Result |"
             echo "|---|---|"
@@ -109,3 +169,26 @@ jobs:
             echo ""
             echo "**Live network compatibility:** NOT TESTED. This workflow does not call Stellar RPC, deploy a contract, sign a transaction, or submit/broadcast a transaction."
           } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "workflow=cap87-conformance"
+            echo "requested_engine_ref=${REQUESTED_ENGINE_REF}"
+            echo "resolved_engine_sha=${ENGINE_SHA:-unavailable}"
+            echo "requested_fixtures_ref=${REQUESTED_FIXTURES_REF}"
+            echo "resolved_fixtures_sha=${FIXTURES_SHA:-unavailable}"
+            echo "engine_fmt=${ENGINE_FMT}"
+            echo "engine_tests=${ENGINE_TESTS}"
+            echo "engine_clippy=${ENGINE_CLIPPY}"
+            echo "fixtures_fmt=${FIXTURES_FMT}"
+            echo "fixtures_tests=${FIXTURES_TESTS}"
+            echo "fixtures_clippy=${FIXTURES_CLIPPY}"
+            echo "vectors=${VECTORS}"
+          } > cap87-conformance-evidence.txt
+
+      - name: Upload CAP-87 conformance evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cap87-conformance-evidence
+          path: cap87-conformance-evidence.txt
+          if-no-files-found: warn
+          retention-days: 14
