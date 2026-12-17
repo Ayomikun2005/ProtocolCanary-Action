@@ -90,7 +90,7 @@
       "layer": "markdown",
       "status": "pending-fix",
       "value": "pipe | and `tick`",
-      "observed": "{\"tables\":[[2,2,2],[4,4,5]],\"verdicts\":1,\"headings\":[\"## Stellar Protocol Canary\",\"### Result\",\"#### Failures\"],\"failureBullets\":1}"
+      "observed": "{\"tables\":[[2,2,2],[4,4,4]],\"verdicts\":1,\"headings\":[\"## Stellar Protocol Canary\",\"### Result\",\"#### Failures\"],\"failureBullets\":1}"
     },
     {
       "name": "heading-like-line",
@@ -127,7 +127,7 @@
       "layer": "markdown",
       "status": "pending-fix",
       "value": "```text\nnot a fence\n```",
-      "observed": "{\"tables\":[[2,2,2]],\"verdicts\":1,\"headings\":[\"## Stellar Protocol Canary\",\"### Result\",\"#### Failures\"],\"failureBullets\":1}"
+      "observed": "{\"tables\":[[2,2,2],[4,4,4]],\"verdicts\":1,\"headings\":[\"## Stellar Protocol Canary\",\"### Result\",\"#### Failures\"],\"failureBullets\":1}"
     },
     {
       "name": "unicode-zero-width-space",

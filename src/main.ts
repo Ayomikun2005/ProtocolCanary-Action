@@ -77,17 +77,24 @@ export function sanitizeActionIdentifier(value: string): string {
  * path is never regenerated after the file has been written.
  */
 export function reportFilePath(): string {
-  const dir = process.env.RUNNER_TEMP ?? os.tmpdir();
+  const dir = runnerTempDir();
   const sanitized = sanitizeActionIdentifier(process.env.GITHUB_ACTION ?? "");
   const step = sanitized !== "" ? sanitized : FALLBACK_ACTION_IDENTIFIER;
   const unique = crypto.randomBytes(8).toString("hex");
   return path.resolve(dir, `stellar-canary-report-${step}-${unique}.json`);
 }
 
+/** Resolves the temp directory for report and receipt files: trimmed
+ * RUNNER_TEMP when non-empty, otherwise os.tmpdir(). */
+function runnerTempDir(): string {
+  const value = process.env.RUNNER_TEMP?.trim();
+  return value ? value : os.tmpdir();
+}
+
 /** Location of the Execution Receipt written when `generate-receipt` is
  * true (#361 input, #362 export); same temp dir as the report. */
 function receiptFilePath(): string {
-  const dir = process.env.RUNNER_TEMP ?? os.tmpdir();
+  const dir = runnerTempDir();
   return path.resolve(dir, `stellar-canary-receipt-${crypto.randomBytes(16).toString("hex")}.json`);
 }
 

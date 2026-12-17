@@ -1,3 +1,5 @@
+import { redactSecrets } from "./redact";
+
 /**
  * Markdown escaping and safe rendering helpers for engine-provided text.
  *
@@ -82,21 +84,24 @@ export function escapeInline(text: string): string {
  * is padded with a single space when the content starts or ends with a
  * backtick.
  *
- * This function chooses the minimal delimiter length that satisfies the rule,
- * with a minimum of 1 backtick (for content without backticks) and a maximum
- * of 10 (practically never reached).
+ * The delimiter length is unbounded: it is always one longer than the
+ * longest backtick run in the content (minimum 1). For table safety, line
+ * breaks are collapsed to spaces and pipe characters are escaped so a code
+ * span cannot start a new table row or column.
  */
 export function codeSpan(text: string): string {
+  // Keep table cells single-line and escape table column delimiters.
+  const tableSafe = text.replace(/\r\n|\r|\n/g, " ").replace(/\|/g, "\\|");
   // Find the longest run of backticks in the content
-  const backtickRuns = text.match(/`+/g);
+  const backtickRuns = tableSafe.match(/`+/g);
   const longestRun = backtickRuns ? Math.max(...backtickRuns.map((run) => run.length)) : 0;
   // Delimiter must be strictly longer than the longest interior run
   const delimiterLength = Math.max(1, longestRun + 1);
   const delimiter = "`".repeat(delimiterLength);
 
   // Pad with spaces if content starts or ends with a backtick
-  const needsPadding = text.startsWith("`") || text.endsWith("`");
-  const content = needsPadding ? ` ${text} ` : text;
+  const needsPadding = tableSafe.startsWith("`") || tableSafe.endsWith("`");
+  const content = needsPadding ? ` ${tableSafe} ` : tableSafe;
 
   return `${delimiter}${content}${delimiter}`;
 }
@@ -105,9 +110,9 @@ export function codeSpan(text: string): string {
  * Builds a fenced code block (CommonMark §4.8) that safely contains `text`
  * without the content being interpreted as Markdown.
  *
- * The fence length is chosen to be strictly longer than any run of backticks
- * in the content, with a minimum of 3 and a practical maximum of 20. This
- * ensures the content cannot close the fence early.
+ * The fence length is unbounded: it is chosen to be strictly longer than any
+ * run of backticks in the content, with a minimum of 3. This ensures the
+ * content cannot close the fence early.
  *
  * The fence uses the ````text```` info string convention so the content is
  * treated as plain text (no syntax highlighting that might misinterpret
@@ -174,12 +179,12 @@ export function maskRpcUrl(url: string): string {
     const hasFragment = parsed.hash !== "";
 
     if (!hasUserinfo && !hasQuery && !hasFragment) {
-      return url; // No sensitive parts to mask
+      return redactSecrets(url); // No URL parts to mask, but still redact secret shapes
     }
 
     const schemeEnd = url.indexOf("://") + 3;
     if (schemeEnd === 3) {
-      return url; // Not a valid URL format, return as-is
+      return redactSecrets(url); // Not a valid URL format
     }
 
     const remainder = url.slice(schemeEnd);
@@ -202,11 +207,11 @@ export function maskRpcUrl(url: string): string {
     const safeAuthority = at === -1 ? authority : `[REDACTED]@${authority.slice(at + 1)}`;
 
     // Mask query and fragment
-    const safeSuffix = hasSuffix ? "[REDACTED]" : "";
+    const safeSuffix = hasSuffix ? "?[REDACTED]" : "";
 
-    return `${url.slice(0, schemeEnd)}${safeAuthority}${path}${safeSuffix}`;
+    return redactSecrets(`${url.slice(0, schemeEnd)}${safeAuthority}${path}${safeSuffix}`);
   } catch {
-    // If URL parsing fails, return the original (quoteForShell will quote it)
-    return url;
+    // If URL parsing fails, still redact recognised secret shapes.
+    return redactSecrets(url);
   }
 }

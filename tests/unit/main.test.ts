@@ -1206,6 +1206,39 @@ describe("run", () => {
       fs.rmSync(reportPath, { force: true });
     });
 
+    it.each(["", "   ", "\t\n "])(
+      "falls back to os.tmpdir() for report and receipt when RUNNER_TEMP is %j",
+      async (value) => {
+        process.env.RUNNER_TEMP = value;
+        getInputsMock.mockReturnValue({ ...INPUTS, generateReceipt: true });
+        runCheckMock.mockResolvedValueOnce({
+          exitCode: 0,
+          signal: null,
+          stdout: JSON.stringify(PASS_REPORT),
+          stderr: "",
+        });
+
+        await run();
+
+        const reportPath = reportOutputPath();
+        const receiptPath = String(
+          setOutputMock.mock.calls.find(([name]) => name === "receipt-path")?.[1],
+        );
+        expect(path.dirname(reportPath)).toBe(os.tmpdir());
+        expect(path.dirname(receiptPath)).toBe(os.tmpdir());
+        fs.rmSync(reportPath, { force: true });
+        fs.rmSync(receiptPath, { force: true });
+      },
+    );
+
+    it("trims a valid RUNNER_TEMP value before using it", async () => {
+      process.env.RUNNER_TEMP = `  ${runnerTemp}  `;
+
+      await run();
+
+      expect(path.dirname(reportOutputPath())).toBe(runnerTemp);
+    });
+
     it("embeds a normal GITHUB_ACTION identifier safely in the filename", async () => {
       process.env.GITHUB_ACTION = "StellarCanary-ProtocolCanary-Action__check";
 
