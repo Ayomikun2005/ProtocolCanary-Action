@@ -76,14 +76,23 @@ function asProtocol(value: unknown): number | typeof UNKNOWN {
  * it occurs in ordinary identifiers, while real filesystem paths always
  * carry at least a directory below the root.
  */
-const POSIX_ABSOLUTE_PATH_PATTERN = /(?:\/[A-Za-z0-9._+-]+){2,}/g;
+const PATH_TOKEN = String.raw`[A-Za-z0-9._+-]+(?: [A-Za-z0-9._+-]+)*`;
+const WINDOWS_TOKEN = String.raw`[^\\/\s"'\x60<>|,;:()\[\]{}]+(?: [^\\/\s"'\x60<>|,;:()\[\]{}]+)*`;
+const POSIX_ABSOLUTE_PATH_PATTERN = new RegExp(String.raw`\/(?:${PATH_TOKEN}\/)+${PATH_TOKEN}`, "g");
 
 /**
  * Absolute Windows paths (`C:\a\runner\...`): a drive letter, `:\`, and at
  * least one path character. Stops at whitespace and shell metacharacters so
  * a masked path cannot swallow the rest of the field.
  */
-const WINDOWS_ABSOLUTE_PATH_PATTERN = /\b[A-Za-z]:\\[^\s"'`<>|]+/g;
+const WINDOWS_ABSOLUTE_PATH_PATTERN = new RegExp(
+  String.raw`\b[A-Za-z]:[\\/](?:${WINDOWS_TOKEN}[\\/])*${WINDOWS_TOKEN}`,
+  "g",
+);
+const UNC_PATH_PATTERN = new RegExp(
+  String.raw`\\\\${WINDOWS_TOKEN}\\${WINDOWS_TOKEN}(?:\\${WINDOWS_TOKEN})*`,
+  "g",
+);
 
 /**
  * The CF-08 redaction boundary for receipt string fields (#364).
@@ -106,10 +115,17 @@ const WINDOWS_ABSOLUTE_PATH_PATTERN = /\b[A-Za-z]:\\[^\s"'`<>|]+/g;
  * actually carry — hex commit SHAs, `sha256:` digests, semver, ISO-8601
  * timestamps — match none of these patterns and are preserved verbatim.
  */
+function replacePathWithRedacted(match: string): string {
+  const trailing = /[.,;:!?]+$/.exec(match)?.[0] ?? "";
+  const core = trailing === "" ? match : match.slice(0, -trailing.length);
+  return core === "" ? match : `${REDACTED}${trailing}`;
+}
+
 function redactReceiptString(value: string): string {
   return redactSecrets(value)
-    .replace(POSIX_ABSOLUTE_PATH_PATTERN, REDACTED)
-    .replace(WINDOWS_ABSOLUTE_PATH_PATTERN, REDACTED);
+    .replace(WINDOWS_ABSOLUTE_PATH_PATTERN, replacePathWithRedacted)
+    .replace(UNC_PATH_PATTERN, replacePathWithRedacted)
+    .replace(POSIX_ABSOLUTE_PATH_PATTERN, replacePathWithRedacted);
 }
 
 /**
