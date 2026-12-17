@@ -643,7 +643,13 @@ describe("describeExitCode", () => {
   });
 });
 describe("report validation hardening (#879, #880, #881)", () => {
-  const base = (): Record<string, any> => JSON.parse(VALID_REPORT) as Record<string, any>;
+  interface MutableReport {
+    counts: { total: number; passed: number; failed: number; warnings: number; errors: number; skipped?: number };
+    results: Array<{ protocol: number; durationMs: number } & Record<string, unknown>>;
+    network?: { name: string; error?: unknown };
+    skipped?: unknown[];
+  }
+  const base = (): MutableReport => JSON.parse(VALID_REPORT) as MutableReport;
 
   it("validates count consistency even when counts.skipped is omitted (#879)", () => {
     const inconsistent = base();
@@ -691,7 +697,7 @@ describe("report validation hardening (#879, #880, #881)", () => {
     "rejects invalid result protocol %s (#881)",
     (protocol) => {
       const input = base();
-      input.results[0].protocol = protocol;
+      input.results[0]!.protocol = protocol;
       expect(() => parseReport(JSON.stringify(input))).toThrow(/protocol/);
     },
   );
@@ -706,7 +712,7 @@ describe("report validation hardening (#879, #880, #881)", () => {
     "rejects invalid result durationMs %s (#881)",
     (durationMs) => {
       const input = base();
-      input.results[0].durationMs = durationMs;
+      input.results[0]!.durationMs = durationMs;
       expect(() => parseReport(JSON.stringify(input))).toThrow(/durationMs/);
     },
   );
