@@ -2,6 +2,41 @@ import { describe, expect, it } from "vitest";
 
 import { isExactGithubApiUrl, parseSafeHttpsUrl } from "../../src/safe-url";
 
+describe("parseSafeHttpsUrl whitespace and C1 controls", () => {
+  it("rejects leading and trailing whitespace instead of silently trimming", () => {
+    for (const raw of [
+      " https://api.github.com/repos",
+      "https://api.github.com/repos ",
+      "\thttps://api.github.com/repos",
+      "https://api.github.com/repos\n",
+    ]) {
+      const result = parseSafeHttpsUrl(raw);
+      expect(result.url).toBeUndefined();
+      expect(result.reason).toBeDefined();
+    }
+  });
+
+  it("rejects C1 control characters U+0080 through U+009F", () => {
+    for (const code of [0x80, 0x85, 0x9f]) {
+      const raw = `https://api.github.com/repos${String.fromCharCode(code)}/path`;
+      const result = parseSafeHttpsUrl(raw);
+      expect(result.url).toBeUndefined();
+      expect(result.reason).toBe("C1 control characters are not allowed in URLs");
+    }
+  });
+
+  it("keeps rejecting ASCII control characters", () => {
+    for (const code of [0x00, 0x1f, 0x7f]) {
+      const raw = `https://api.github.com/repos${String.fromCharCode(code)}/path`;
+      expect(parseSafeHttpsUrl(raw).reason).toBe("control characters are not allowed in URLs");
+    }
+  });
+
+  it("still accepts valid HTTPS URLs with no surrounding whitespace", () => {
+    expect(parseSafeHttpsUrl("https://api.github.com/repos/test/repo").url?.hostname).toBe("api.github.com");
+  });
+});
+
 describe("parseSafeHttpsUrl (#607)", () => {
   it("accepts valid standard HTTPS URLs", () => {
     const result = parseSafeHttpsUrl("https://api.github.com/repos/test/repo");
