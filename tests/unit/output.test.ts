@@ -704,7 +704,7 @@ describe("report validation hardening (#879, #880, #881)", () => {
 
   it.each([1, 28])("accepts valid result protocol %s (#881)", (protocol) => {
     const input = base();
-    input.results[0].protocol = protocol;
+    input.results[0]!.protocol = protocol;
     expect(parseReport(JSON.stringify(input)).results[0]?.protocol).toBe(protocol);
   });
 
@@ -719,7 +719,7 @@ describe("report validation hardening (#879, #880, #881)", () => {
 
   it.each([0, 0.5, 1000])("accepts valid result durationMs %s (#881)", (durationMs) => {
     const input = base();
-    input.results[0].durationMs = durationMs;
+    input.results[0]!.durationMs = durationMs;
     expect(parseReport(JSON.stringify(input)).results[0]?.durationMs).toBe(durationMs);
   });
 });
