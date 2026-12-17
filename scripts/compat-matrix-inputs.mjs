@@ -7,6 +7,21 @@ export const DEFAULT_ENGINE_REFS = Object.freeze(["v0.1.1", "v0.2.0", "v0.3.0"])
 export const DEFAULT_PACK_REFS = Object.freeze(["protocol-28", "main"]);
 export const MAX_MATRIX_CELLS = 256;
 export const MAX_REFERENCE_LENGTH = 255;
+export const DEFAULT_PROTOCOL = 28;
+export const SUPPORTED_PROTOCOLS = Object.freeze([28, 30]);
+
+export function parseProtocol(value) {
+  const text = typeof value === "string" ? value.trim() : value === undefined || value === null ? "" : String(value).trim();
+  if (text === "") return DEFAULT_PROTOCOL;
+  if (!/^\d+$/.test(text)) {
+    throw new Error(`Protocol must be one of ${SUPPORTED_PROTOCOLS.join(", ")}; got ${JSON.stringify(text)}`);
+  }
+  const protocol = Number(text);
+  if (!SUPPORTED_PROTOCOLS.includes(protocol)) {
+    throw new Error(`Protocol ${JSON.stringify(text)} is not supported; expected one of ${SUPPORTED_PROTOCOLS.join(", ")}`);
+  }
+  return protocol;
+}
 
 function isValidReference(reference) {
   if (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(reference)) {
@@ -52,13 +67,14 @@ export function parseReferenceList(value, label) {
   return references;
 }
 
-export function buildMatrix(engineRefs, packRefs) {
+export function buildMatrix(engineRefs, packRefs, protocol = DEFAULT_PROTOCOL) {
   if (!Array.isArray(engineRefs) || engineRefs.length === 0) {
     throw new Error("Engine references must be a non-empty array");
   }
   if (!Array.isArray(packRefs) || packRefs.length === 0) {
     throw new Error("Fixture references must be a non-empty array");
   }
+  const selectedProtocol = parseProtocol(typeof protocol === "number" ? String(protocol) : protocol);
 
   const cellCount = engineRefs.length * packRefs.length;
   if (cellCount > MAX_MATRIX_CELLS) {
@@ -68,11 +84,12 @@ export function buildMatrix(engineRefs, packRefs) {
   const include = [];
   for (const engineRef of engineRefs) {
     for (const packRef of packRefs) {
-      const digest = createHash("sha256").update(`${engineRef}\0${packRef}`).digest("hex").slice(0, 12);
+      const digest = createHash("sha256").update(`${engineRef}\0${packRef}\0${selectedProtocol}`).digest("hex").slice(0, 12);
       const index = String(include.length + 1).padStart(3, "0");
       include.push({
         engine_ref: engineRef,
         pack_ref: packRef,
+        protocol: selectedProtocol,
         cell_id: `cell-${index}-${digest}`,
       });
     }
@@ -81,12 +98,14 @@ export function buildMatrix(engineRefs, packRefs) {
   return { include };
 }
 
-export function matrixForEvent(eventName, engineInput, packInput) {
+export function matrixForEvent(eventName, engineInput, packInput, protocolInput = "") {
   const engineValue = eventName === "schedule" ? DEFAULT_ENGINE_REFS.join(",") : engineInput;
   const packValue = eventName === "schedule" ? DEFAULT_PACK_REFS.join(",") : packInput;
+  const protocolValue = eventName === "schedule" ? String(DEFAULT_PROTOCOL) : protocolInput;
   return buildMatrix(
     parseReferenceList(engineValue, "engine-refs"),
     parseReferenceList(packValue, "pack-refs"),
+    parseProtocol(protocolValue),
   );
 }
 
@@ -107,6 +126,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       process.env.EVENT_NAME ?? "",
       process.env.ENGINE_REFS ?? "",
       process.env.PACK_REFS ?? "",
+      process.env.PROTOCOL ?? "",
     );
     writeMatrixOutput(matrix, process.env.GITHUB_OUTPUT);
   } catch (error) {

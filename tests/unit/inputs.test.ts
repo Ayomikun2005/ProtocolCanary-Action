@@ -1593,3 +1593,27 @@ describe("boolean inputs validation (#654)", () => {
   });
 });
 
+
+describe("validateFixturesDir base directory (#790)", () => {
+  it("resolves a relative fixtures dir against the configured working directory", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "canary-fixtures-base-"));
+    try {
+      const project = path.join(root, "project");
+      const fixtures = path.join(project, "fixtures");
+      fs.mkdirSync(fixtures, { recursive: true });
+      expect(validateFixturesDir("fixtures", false, project)).toBe(fixtures);
+      expect(validateFixturesDir(path.join(project, "fixtures"), false, root)).toBe(fixtures);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reports the missing directory resolved against the working directory", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "canary-fixtures-base-missing-"));
+    try {
+      expect(() => validateFixturesDir("missing", false, root)).toThrow(path.join(root, "missing"));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
