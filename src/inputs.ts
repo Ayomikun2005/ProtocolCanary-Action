@@ -585,9 +585,10 @@ function maskRpcUrlSecrets(rpcUrl: string, setSecret: (secret: string) => void):
   // 2. Every query parameter value.
   if (parsed.searchParams.size > 0) {
     for (const [, value] of parsed.searchParams.entries()) {
-      const decodedValue = decodeURIComponent(value);
-      if (decodedValue !== "") {
-        setSecret(decodedValue);
+      // URLSearchParams already decodes percent escapes once. Decoding again
+      // throws URIError for values like `100%25` and can double-decode secrets.
+      if (value !== "") {
+        setSecret(value);
         hasSensitive = true;
       }
     }

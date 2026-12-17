@@ -68,10 +68,15 @@ export function truncateLogTail(
   let truncated = false;
   let currentText = text;
 
-  const lines = currentText.split("\n");
-  if (lines.length > maxLines) {
-    truncated = true;
-    currentText = lines.slice(-maxLines).join("\n");
+  if (maxLines <= 0) {
+    truncated = currentText !== "";
+    currentText = "";
+  } else {
+    const lines = currentText.split("\n");
+    if (lines.length > maxLines) {
+      truncated = true;
+      currentText = lines.slice(-maxLines).join("\n");
+    }
   }
 
   const noticeBuf = Buffer.from(TRUNCATION_NOTICE, "utf8");

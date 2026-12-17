@@ -157,24 +157,24 @@ describe("parseReport", () => {
     expect(parsed.counts).toEqual({ total: 1, passed: 1, failed: 0, warnings: 0, errors: 0, skipped: 0 });
   });
 
-  it("preserves counts and defaults skipped to 0 when counts.skipped is absent (older engines)", () => {
+  it("preserves consistent counts and defaults skipped to 0 when counts.skipped is absent (older engines)", () => {
     const report = {
       ...JSON.parse(VALID_REPORT),
-      counts: { total: 5, passed: 5, failed: 0, warnings: 0, errors: 0 },
+      counts: { total: 1, passed: 1, failed: 0, warnings: 0, errors: 0 },
     };
     const parsed = parseReport(JSON.stringify(report));
-    expect(parsed.counts.total).toBe(5);
+    expect(parsed.counts.total).toBe(1);
     expect(parsed.counts.skipped).toBe(0);
   });
 
   it("preserves counts and populates skipped from skipped array when counts.skipped is absent (older engines)", () => {
     const report = {
       ...JSON.parse(VALID_REPORT),
-      counts: { total: 2, passed: 2, failed: 0, warnings: 0, errors: 0 },
+      counts: { total: 1, passed: 1, failed: 0, warnings: 0, errors: 0 },
       skipped: [{ fixtureId: "s1", surface: "xdr", reason: "protocol mismatch" }],
     };
     const parsed = parseReport(JSON.stringify(report));
-    expect(parsed.counts.total).toBe(2);
+    expect(parsed.counts.total).toBe(1);
     expect(parsed.counts.skipped).toBe(1);
   });
 
@@ -640,5 +640,16 @@ describe("describeExitCode", () => {
     // future EXIT_CODES rework (e.g. a Map or a different default) cannot
     // silently change behavior for out-of-range input.
     expect(describeExitCode(-1).category).toBe("unknown");
+  });
+});
+describe("parseReport hostile and optional shapes (#894)", () => {
+  it("rejects a top-level JSON array", () => {
+    expect(() => parseReport("[]")).toThrow(InvalidReportError);
+    expect(() => parseReport('[{"schemaVersion":1}]')).toThrow(InvalidReportError);
+  });
+
+  it("validates counts when counts.skipped is absent", () => {
+    const bad = { ...JSON.parse(VALID_REPORT), counts: { total: 5, passed: 5, failed: 0, warnings: 0, errors: 0 } };
+    expect(() => parseReport(JSON.stringify(bad))).toThrow(/disagrees with results\/skipped/);
   });
 });

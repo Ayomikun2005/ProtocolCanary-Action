@@ -533,7 +533,12 @@ export function parseReport(stdout: string): CanaryReport {
   if (rawCounts === undefined) {
     counts = deriveCounts(results, skipped);
   } else if (rawCounts.skipped === undefined) {
-    counts = { ...rawCounts, skipped: skipped?.length ?? 0 };
+    counts = validateCounts(
+      { ...rawCounts, skipped: skipped?.length ?? 0 },
+      results,
+      skipped,
+      "counts",
+    );
   } else {
     counts = validateCounts(rawCounts, results, skipped, "counts");
   }

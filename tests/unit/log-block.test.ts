@@ -491,3 +491,29 @@ describe("log tail defaults (#513)", () => {
     });
   });
 });
+describe("truncateLogTail degenerate limits (#894)", () => {
+  it("returns only the truncation notice when maxLines is zero for non-empty input", () => {
+    const result = truncateLogTail("line 1\nline 2", 0, 10_000);
+    expect(result.truncated).toBe(true);
+    expect(result.text).toBe(TRUNCATION_NOTICE);
+  });
+
+  it("returns empty text when maxLines is zero for empty input", () => {
+    expect(truncateLogTail("", 0, 10_000)).toEqual({ text: "", truncated: false });
+  });
+
+  it("handles a byte budget smaller than the truncation notice safely", () => {
+    const noticeBytes = Buffer.byteLength(TRUNCATION_NOTICE, "utf8");
+    for (const maxBytes of [0, 1, noticeBytes - 1]) {
+      const result = truncateLogTail("x".repeat(200), 10, maxBytes);
+      expect(result.truncated).toBe(true);
+      expect(result.text).toBe(TRUNCATION_NOTICE);
+    }
+  });
+
+  it("respects a negative line limit without throwing", () => {
+    const result = truncateLogTail("line 1\nline 2", -1, 10_000);
+    expect(result.truncated).toBe(true);
+    expect(result.text).toBe(TRUNCATION_NOTICE);
+  });
+});

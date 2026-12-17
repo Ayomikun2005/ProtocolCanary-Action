@@ -389,3 +389,21 @@ describe("redact pattern boundaries (#512)", () => {
     });
   });
 });
+describe("overlapping environment secret values (#894)", () => {
+  const shortName = "PROTOCOLCANARY_TEST_SECRET_SHORT";
+  const longName = "PROTOCOLCANARY_TEST_SECRET_LONG";
+
+  afterEach(() => {
+    delete process.env[shortName];
+    delete process.env[longName];
+  });
+
+  it("fully masks a longer secret even when a shorter overlapping secret exists", () => {
+    process.env[shortName] = "synthetic-secret";
+    process.env[longName] = "synthetic-secret-with-extra-suffix";
+    const output = redactSecrets("leaked synthetic-secret-with-extra-suffix and synthetic-secret");
+    expect(output).not.toContain("with-extra-suffix");
+    expect(output).not.toContain("synthetic-secret");
+    expect(output).toBe(`leaked ${REDACTED} and ${REDACTED}`);
+  });
+});

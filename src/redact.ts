@@ -67,6 +67,7 @@ function escapeRegExp(value: string): string {
  */
 function redactSensitiveEnvironmentValues(text: string): string {
   let redacted = text;
+  const candidates: Array<{ value: string; trimmed: string }> = [];
   for (const [name, value] of Object.entries(process.env)) {
     if (!SENSITIVE_ENV_NAME.test(name) || value === undefined) {
       continue;
@@ -75,6 +76,12 @@ function redactSensitiveEnvironmentValues(text: string): string {
     if (trimmed.length < MIN_ENV_VALUE_LENGTH || trimmed === REDACTED) {
       continue;
     }
+    candidates.push({ value, trimmed });
+  }
+  // Longest first so a shorter overlapping secret cannot partially mask a
+  // longer one and leave its suffix exposed.
+  candidates.sort((a, b) => b.trimmed.length - a.trimmed.length);
+  for (const { value, trimmed } of candidates) {
     redacted = redacted.replace(new RegExp(escapeRegExp(trimmed), "g"), REDACTED);
     // Also mask the untrimmed value when surrounding whitespace makes it a
     // different (but still copyable) string.

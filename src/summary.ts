@@ -451,6 +451,18 @@ function buildCommandString(args: readonly string[]): string {
       continue;
     }
 
+    if (arg === "--network-passphrase" && nextArg !== undefined) {
+      parts.push(quoteForShell(arg), quoteForShell("[REDACTED]"));
+      i += 2;
+      continue;
+    }
+
+    if (arg.startsWith("--network-passphrase=")) {
+      parts.push(quoteForShell("--network-passphrase=[REDACTED]"));
+      i++;
+      continue;
+    }
+
     parts.push(quoteForShell(arg));
     i++;
   }

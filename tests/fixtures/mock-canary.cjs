@@ -27,6 +27,7 @@
 
 const args = process.argv.slice(2);
 const scenario = process.env.MOCK_CANARY_SCENARIO ?? "pass";
+const junitScenario = process.env.MOCK_CANARY_JUNIT_SCENARIO ?? "pass";
 const version = process.env.MOCK_CANARY_VERSION ?? "0.1.0";
 
 /**
@@ -111,7 +112,7 @@ if (args[0] === "report") {
   // #423: `stellar-canary report <file> --format junit`. A report file that
   // does not exist exits 2, like the real engine; every junit-* scenario
   // overrides the success path.
-  if (scenario === "junit-unknown") {
+    if (junitScenario === "junit-unknown") {
     fail(2, `unknown subcommand ${JSON.stringify("report")}`);
   }
   const formatIndex = args.indexOf("--format");
@@ -123,10 +124,10 @@ if (args[0] === "report") {
   if (typeof reportFile !== "string" || !require("node:fs").existsSync(reportFile)) {
     fail(2, `report file not found: ${JSON.stringify(String(reportFile))}`);
   }
-  if (scenario === "junit-fail") {
+  if (junitScenario === "junit-fail") {
     fail(5, "internal error while rendering JUnit XML");
   }
-  if (scenario === "junit-empty") {
+  if (junitScenario === "junit-empty") {
     process.exit(0);
   }
   process.stdout.write(
@@ -372,6 +373,53 @@ switch (scenario) {
       process.stdout.write(JSON.stringify(baseReport({})) + "\n");
       process.exit(0);
     }, 10_000);
+    break;
+  }
+
+  case "verification-failed": {
+    emit(
+      baseReport({
+        status: "fail",
+        counts: { total: 1, passed: 0, failed: 1, warnings: 0, errors: 0, skipped: 0 },
+        results: [
+          {
+            testId: "p28-verify-lockfile-fixture",
+            protocol: 28,
+            surface: "soroban",
+            status: "fail",
+            summary: "fixture verification failed against authoritative ledger evidence",
+            details: "ledger entry hash mismatch",
+            durationMs: 4,
+            fixtureId: "p28-verify-lockfile-fixture",
+          },
+        ],
+      }),
+      6,
+    );
+    break;
+  }
+
+  case "pass-lockfile": {
+    emit(
+      baseReport({
+        status: "pass",
+        counts: { total: 1, passed: 1, failed: 0, warnings: 0, errors: 0, skipped: 0 },
+        results: [
+          {
+            testId: "p28-xdr-cap83-empty-tx-set",
+            protocol: 28,
+            surface: "xdr",
+            status: "pass",
+            summary: "StellarValue round-tripped byte-for-byte",
+            durationMs: 1,
+            fixtureId: "p28-xdr-cap83-empty-tx-set",
+            lockfileVerified: true,
+          },
+        ],
+        lockfile: { verified: true, digest: "sha256:lockfile-digest" },
+      }),
+      0,
+    );
     break;
   }
 
