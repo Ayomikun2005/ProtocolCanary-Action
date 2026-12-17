@@ -76,7 +76,7 @@ vi.mock("node:fs", async (importOriginal) => {
   };
 });
 
-import { ensureCanaryInstalled } from "../../src/canary";
+import { ensureCanaryInstalled, extractPrebuiltArchive } from "../../src/canary";
 import { InstallationFailedError } from "../../src/errors";
 import type { ResolvedVersion } from "../../src/version";
 import { CANARY_API_REPO_URL } from "../../src/version";
@@ -686,6 +686,18 @@ describe("prebuilt release install failure paths (#495)", () => {
       expect(getStagingDirs()).toEqual([]);
     });
 
+    it("saves a successfully verified prebuilt installation to cache when cache is available (#793)", async () => {
+      cacheMocks.isFeatureAvailableMock.mockReturnValue(true);
+      serveRelease({});
+
+      const installed = await withPlatform("linux", () =>
+        withArch("x64", () => ensureCanaryInstalled(RESOLVED)),
+      );
+
+      expect(installed.binaryPath).toBe(installedBinaryPath());
+      expect(cacheMocks.saveCacheMock).toHaveBeenCalledTimes(1);
+    });
+
     it("throws InstallationFailedError on checksum mismatch and saves nothing to cache", async () => {
       serveRelease({
         manifestBody: `${"e".repeat(64)}  stellar-canary-linux-x86_64\n`,
@@ -775,5 +787,43 @@ describe("prebuilt release install failure paths (#495)", () => {
       assertNeverExecutedDownloadedFiles();
       expect(getStagingDirs()).toEqual([]);
     });
+  });
+});
+
+describe("prebuilt archive ZIP handling (#793)", () => {
+  it("rejects a ZIP archive on non-Windows before spawning an incompatible extractor", async () => {
+    spawnMock.mockReset();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "canary-zip-test-"));
+    const archivePath = path.join(dir, "stellar-canary-0.1.0-x86_64-unknown-linux-gnu.zip");
+    fs.writeFileSync(archivePath, "zip-payload");
+    try {
+      await expect(
+        withPlatform("linux", () => extractPrebuiltArchive(archivePath, path.join(dir, "out"))),
+      ).rejects.toThrow(/ZIP archive.*not supported on linux/);
+      expect(spawnMock).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("allows ZIP extraction with tar on Windows runners", async () => {
+    spawnMock.mockReset();
+    const tarCalls: (readonly string[])[] = [];
+    spawnMock.mockImplementation((command: string, args: readonly string[] = []) => {
+      if (command === "tar") {
+        tarCalls.push(args);
+      }
+      return new ImmediateChild(0) as unknown as ChildProcess;
+    });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "canary-zip-win-test-"));
+    const archivePath = path.join(dir, "stellar-canary-0.1.0-x86_64-pc-windows-msvc.zip");
+    fs.writeFileSync(archivePath, "zip-payload");
+    try {
+      await withPlatform("win32", () => extractPrebuiltArchive(archivePath, path.join(dir, "out")));
+      expect(tarCalls).toHaveLength(1);
+      expect(tarCalls[0]).toEqual(["-xf", archivePath, "-C", path.join(dir, "out")]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

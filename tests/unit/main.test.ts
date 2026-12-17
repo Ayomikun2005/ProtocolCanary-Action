@@ -420,7 +420,7 @@ describe("run", () => {
     expect(setOutputMock).toHaveBeenCalledWith("passed", "0");
     expect(setOutputMock).toHaveBeenCalledWith("failures", "0");
     // No report was produced, so no "report" output is set.
-    expect(setOutputMock).not.toHaveBeenCalledWith("report", expect.anything());
+    expect(setOutputMock).toHaveBeenCalledWith("report", "");
     // #333: coverage-state is still set, and explicitly to `none` — a run that
     // produced no report cannot claim to have executed any fixture.
     expect(setOutputMock).toHaveBeenCalledWith("coverage-state", "none");
@@ -752,7 +752,7 @@ describe("run", () => {
 
     await run();
 
-    expect(setOutputMock).not.toHaveBeenCalledWith("receipt-path", expect.anything());
+    expect(setOutputMock).toHaveBeenCalledWith("receipt-path", "");
     expect(uploadReceiptMock).not.toHaveBeenCalled();
   });
   // #415: artifact retention input and artifact outputs
@@ -1099,7 +1099,7 @@ describe("run", () => {
       expect(writeSummaryMock).toHaveBeenCalledWith("## Stellar Protocol Canary (execution failure)");
       expect(setOutputMock).toHaveBeenCalledWith("status", "execution-failed");
       expect(setOutputMock).toHaveBeenCalledWith("engine-version", "");
-      expect(setOutputMock).not.toHaveBeenCalledWith("report", expect.anything());
+      expect(setOutputMock).toHaveBeenCalledWith("report", "");
     });
 
     it("allow-empty: true warns about the missing directory and proceeds to resolution and installation", async () => {
@@ -1442,8 +1442,11 @@ describe("run", () => {
         expect.stringContaining("targets protocol 27"),
         expect.objectContaining({ title: "Stellar Protocol Canary" }),
       );
-      // No regression claim is made and no compatibility outputs are published.
-      expect(setOutputMock).not.toHaveBeenCalledWith("status", expect.anything());
+      // No regression claim is made; failure outputs are explicitly cleared.
+      expect(setOutputMock).toHaveBeenCalledWith("status", "execution-failed");
+      expect(setOutputMock).toHaveBeenCalledWith("coverage-state", "none");
+      expect(setOutputMock).toHaveBeenCalledWith("passed", "0");
+      expect(setOutputMock).toHaveBeenCalledWith("report", "");
     });
 
     it("validates a matching baseline without claiming a regression verdict", async () => {
@@ -1535,5 +1538,61 @@ describe("run", () => {
     expect(setOutputMock).not.toHaveBeenCalledWith("junit-report-path", expect.anything());
     expect(setOutputMock).toHaveBeenCalledWith("status", "pass");
     expect(setFailedMock).not.toHaveBeenCalled();
+  });
+
+  describe("#791: every early execution-failure path sets the no-report outputs", () => {
+    function expectFailureOutputs(): void {
+      expect(setOutputMock).toHaveBeenCalledWith("status", "execution-failed");
+      expect(setOutputMock).toHaveBeenCalledWith("coverage-state", "none");
+      for (const key of ["passed", "warnings", "failures", "errors", "total", "skipped", "replayed-count"]) {
+        expect(setOutputMock).toHaveBeenCalledWith(key, "0");
+      }
+      for (const key of ["report", "receipt-path", "junit-report-path", "artifact-name", "artifact-id", "pack-protocol", "pack-version", "pack-digest", "observed-protocol"]) {
+        expect(setOutputMock).toHaveBeenCalledWith(key, "");
+      }
+    }
+
+    it("sets failure outputs when input parsing fails before ActionInputs exists", async () => {
+      getInputsMock.mockImplementationOnce(() => {
+        throw new Error("Invalid input timeout-minutes");
+      });
+
+      await run();
+
+      expect(setFailedMock).toHaveBeenCalledTimes(1);
+      expectFailureOutputs();
+      expect(setOutputMock).toHaveBeenCalledWith("engine-version", "");
+      expect(resolveVersionMock).not.toHaveBeenCalled();
+    });
+
+    it("sets failure outputs when baseline-report validation fails", async () => {
+      getInputsMock.mockReturnValue({ ...INPUTS, baselineReport: path.join(runnerTemp, "missing-baseline.json") });
+
+      await run();
+
+      expect(setFailedMock).toHaveBeenCalledWith(expect.stringContaining("baseline"));
+      expectFailureOutputs();
+      expect(resolveVersionMock).not.toHaveBeenCalled();
+    });
+
+    it("normalizes resolveVersion rejection and sets failure outputs", async () => {
+      resolveVersionMock.mockRejectedValueOnce(new Error("version lookup failed"));
+
+      await run();
+
+      expect(setFailedMock).toHaveBeenCalledWith(expect.stringContaining("version lookup failed"));
+      expectFailureOutputs();
+      expect(ensureCanaryInstalledMock).not.toHaveBeenCalled();
+    });
+
+    it("sets failure outputs when the fixture/surface/cache gate rejects", async () => {
+      getInputsMock.mockReturnValue({ ...INPUTS, surface: "rpc", cacheDir: "cache" });
+
+      await run();
+
+      expect(setFailedMock).toHaveBeenCalledWith(expect.stringContaining("cache-dir"));
+      expectFailureOutputs();
+      expect(ensureCanaryInstalledMock).not.toHaveBeenCalled();
+    });
   });
 });

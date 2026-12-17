@@ -777,7 +777,11 @@ async function lookupPublishedChecksumsFor(
     if (checksumAsset === undefined) {
       return undefined;
     }
-    const { body: manifest } = await githubFetch(checksumAsset.browser_download_url as string, token);
+    const { body: manifest } = await githubFetch(
+      checksumAsset.browser_download_url as string,
+      token,
+      MAX_CHECKSUM_MANIFEST_BYTES,
+    );
     const entries = parseChecksumManifest(manifest);
     return entries.size > 0 ? entries : undefined;
   } catch (error) {
@@ -1338,6 +1342,16 @@ export async function extractPrebuiltArchive(
   env?: ChildProcessEnvironment,
 ): Promise<void> {
   fs.mkdirSync(destDir, { recursive: true });
+  const archiveName = path.basename(archivePath);
+  if (/\.zip$/i.test(archivePath) && process.platform !== "win32") {
+    // GNU tar on Linux and bsdtar on macOS runners are not a reliable ZIP
+    // extractor. Reject before spawning any command; Windows runners ship a
+    // bsdtar that handles ZIP archives (its `tar` is the same tool below).
+    throw new InstallationFailedError(
+      `The prebuilt archive ${archiveName} is a ZIP archive, which is not supported on ${process.platform}; ` +
+        "refusing to invoke an incompatible extraction command. Publish a .tar.gz archive for this platform or install from source.",
+    );
+  }
   let exitCode: number;
   try {
     // `tar` is a child process too: `TAR_OPTIONS` (or any other exported
@@ -1607,10 +1621,14 @@ export async function installPrebuiltRelease(
     core.info(
       `Installed stellar-canary ${version} from prebuilt release asset ${assetName} into ${path.dirname(binaryPath)}.`,
     );
+    writeInstalledOrigin(binaryPath, "release-asset");
+    await saveToCache(resolved, binaryPath);
     return { binaryPath, version, origin: "release-asset" };
   } finally {
-    fs.rmSync(extractTmpDir, { recursive: true, force: true });
-    fs.rmSync(stagingDir, { recursive: true, force: true });
+    // Retry transient Windows file-lock errors (ENOTEMPTY/EPERM) so cleanup
+    // never hides the original download or extraction failure.
+    fs.rmSync(extractTmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    fs.rmSync(stagingDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
