@@ -12,6 +12,7 @@ import {
   formatAuditSummary,
   formatViolationReport,
   loadAllowlist,
+  resolveInstalledPackage,
 } from "../../scripts/check-licenses.mjs";
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -244,5 +245,59 @@ describe("CLI entry point", () => {
     expect(stdout).toContain("Audited licenses across");
     expect(stdout).toContain("✅ All production dependencies comply with the license allow-list.");
     expect(checkLicenses({ cwd: REPO_ROOT })).toBe(0);
+  });
+});
+
+describe("check-licenses negative inputs (#908)", () => {
+  it("rejects malformed allowlist JSON with a descriptive error", () => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, ALLOWLIST_FILE), "{ not json");
+    expect(() => loadAllowlist(dir)).toThrow(/Failed to parse allowlist/);
+  });
+
+  it("rejects invalid allowlist shapes", () => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, ALLOWLIST_FILE), JSON.stringify({ allowedLicenses: "MIT" }));
+    expect(() => loadAllowlist(dir)).toThrow(/allowedLicenses must be an array/);
+    fs.writeFileSync(path.join(dir, ALLOWLIST_FILE), JSON.stringify({ allowedLicenses: [1] }));
+    expect(() => loadAllowlist(dir)).toThrow(/must be strings/);
+    fs.writeFileSync(path.join(dir, ALLOWLIST_FILE), JSON.stringify([]));
+    expect(() => loadAllowlist(dir)).toThrow(/expected a JSON object/);
+  });
+
+  it("terminates on cyclic dependency objects and reports a cycle violation", () => {
+    type CyclicNode = { version: string; dependencies: Record<string, CyclicNode> };
+    const cyclic: CyclicNode = { version: "1.0.0", dependencies: {} };
+    cyclic.dependencies.self = cyclic;
+    const root = { name: "root", dependencies: { cyclic } };
+    const audit = auditDependencyTree(root, loadAllowlist(REPO_ROOT), {
+      resolvePackage: resolverFrom({ cyclic: { version: "1.0.0", license: "MIT" } }),
+    });
+    expect(audit.violations.some((v: { reason: string }) => /Cyclic dependency graph/.test(v.reason))).toBe(true);
+  });
+
+  it("reports unreadable and malformed installed package manifests deterministically", () => {
+    const dir = tempDir();
+    const badPkgDir = path.join(dir, "node_modules", "broken");
+    fs.mkdirSync(badPkgDir, { recursive: true });
+    fs.writeFileSync(path.join(badPkgDir, "package.json"), "{ broken");
+    expect(() => resolveInstalledPackage("broken", dir)).toThrow(/Could not read installed package manifest/);
+
+    const tree = { name: "root", dependencies: { broken: { version: "1.0.0" } } };
+    const audit = auditDependencyTree(tree, loadAllowlist(REPO_ROOT), {
+      fromDir: dir,
+      resolvePackage: () => ({ pkgJsonPath: path.join(badPkgDir, "package.json"), pkg: null as never }),
+    });
+    expect(audit.violations).toEqual([
+      expect.objectContaining({ package: "broken", license: "INVALID_MANIFEST" }),
+    ]);
+    const caught = auditDependencyTree(tree, loadAllowlist(REPO_ROOT), {
+      fromDir: dir,
+      resolvePackage: () => {
+        throw new Error("EACCES permission denied");
+      },
+    });
+    expect(caught.violations[0]).toMatchObject({ package: "broken", license: "INVALID_MANIFEST" });
+    expect(caught.violations[0]?.reason).toMatch(/EACCES/);
   });
 });
