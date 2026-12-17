@@ -22,7 +22,12 @@ vi.mock("@actions/core", async (importOriginal) => {
 });
 
 import { ConfigNotFoundError, InvalidInputError } from "../../src/errors";
-import { getInputs, parseScopedFilter, validateFixturesDir } from "../../src/inputs";
+import {
+  getInputs,
+  parseEngineEnvPassthrough,
+  parseScopedFilter,
+  validateFixturesDir,
+} from "../../src/inputs";
 import { buildCheckArgs } from "../../src/runner";
 
 const INPUT_KEYS = [
@@ -1237,11 +1242,11 @@ describe("validateFixturesDir (#400)", () => {
     });
 
     it("masks query parameter values", () => {
-      process.env["INPUT_RPC-URL"] = "https://example.com/soroban/rpc?apikey=secret123&token=abc";
+      process.env["INPUT_RPC-URL"] = "https://example.com/soroban/rpc?apikey=secret123&token=abcd";
       getInputs();
       expect(setSecretMock).toHaveBeenCalledWith("secret123");
-      expect(setSecretMock).toHaveBeenCalledWith("abc");
-      expect(setSecretMock).toHaveBeenCalledWith("https://example.com/soroban/rpc?apikey=secret123&token=abc");
+      expect(setSecretMock).toHaveBeenCalledWith("abcd");
+      expect(setSecretMock).toHaveBeenCalledWith("https://example.com/soroban/rpc?apikey=secret123&token=abcd");
     });
 
     it("masks URL fragment", () => {
@@ -1593,3 +1598,75 @@ describe("boolean inputs validation (#654)", () => {
   });
 });
 
+describe("maskRpcUrlSecrets hardening (#866)", () => {
+  it("does not throw on query values containing encoded percent characters", () => {
+    process.env["INPUT_RPC-URL"] = "https://example.com/rpc?key=100%25done";
+    expect(() => getInputs()).not.toThrow();
+    expect(setSecretMock).toHaveBeenCalledWith("100%done");
+  });
+
+  it("handles malformed percent-encoding in userinfo without crashing", () => {
+    process.env["INPUT_RPC-URL"] = "https://us%ZZer:pa%ZZss@example.com/rpc";
+    expect(() => getInputs()).not.toThrow();
+    expect(setSecretMock).toHaveBeenCalledWith("us%ZZer");
+    expect(setSecretMock).toHaveBeenCalledWith("pa%ZZss");
+  });
+
+  it("decodes encoded userinfo before masking and skips trivially short values", () => {
+    process.env["INPUT_RPC-URL"] = "https://al%69ce:p%40ssword@example.com/rpc?x=abc&y=abcd";
+    getInputs();
+    expect(setSecretMock).toHaveBeenCalledWith("alice");
+    expect(setSecretMock).toHaveBeenCalledWith("p@ssword");
+    expect(setSecretMock).toHaveBeenCalledWith("abcd");
+    expect(setSecretMock).not.toHaveBeenCalledWith("abc");
+    expect(setSecretMock).toHaveBeenCalledWith(
+      "https://al%69ce:p%40ssword@example.com/rpc?x=abc&y=abcd",
+    );
+  });
+
+  it("skips short query and fragment values but still masks the full URL", () => {
+    process.env["INPUT_RPC-URL"] = "https://example.com/rpc?key=abc#xy";
+    getInputs();
+    expect(setSecretMock).not.toHaveBeenCalledWith("abc");
+    expect(setSecretMock).not.toHaveBeenCalledWith("xy");
+    expect(setSecretMock).toHaveBeenCalledWith("https://example.com/rpc?key=abc#xy");
+  });
+});
+
+describe("parseEngineEnvPassthrough platform casing (#867)", () => {
+  function withPlatform<T>(platform: NodeJS.Platform, fn: () => T): T {
+    const original = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", {
+      value: platform,
+      configurable: true,
+      enumerable: true,
+      writable: false,
+    });
+    try {
+      return fn();
+    } finally {
+      if (original !== undefined) {
+        Object.defineProperty(process, "platform", original);
+      }
+    }
+  }
+
+  it("rejects case-variant duplicate names on win32", () => {
+    withPlatform("win32", () => {
+      expect(() => parseEngineEnvPassthrough("FOO,foo")).toThrow(InvalidInputError);
+      expect(() => parseEngineEnvPassthrough("Path,PATH")).toThrow(/listed more than once/);
+    });
+  });
+
+  it("preserves the first accepted spelling on win32", () => {
+    withPlatform("win32", () => {
+      expect(parseEngineEnvPassthrough("Foo,bar")).toEqual(["Foo", "bar"]);
+    });
+  });
+
+  it("keeps duplicate detection case-sensitive on non-Windows platforms", () => {
+    withPlatform("linux", () => {
+      expect(parseEngineEnvPassthrough("FOO,foo")).toEqual(["FOO", "foo"]);
+    });
+  });
+});
