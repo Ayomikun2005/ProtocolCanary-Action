@@ -435,3 +435,145 @@ describe("compatibility matrix cell evidence", () => {
     }
   });
 });
+
+describe("protocol 30 and Action-wrapper matrix facts (#784, #785)", () => {
+  function reportFor(protocol: 28 | 30, status: "pass" | "fail" = "pass", empty = false) {
+    return {
+      schemaVersion: 1,
+      toolVersion: "0.3.0",
+      targetProtocol: protocol,
+      project: { name: "fixtures", type: "generic-stellar" },
+      status,
+      counts: {
+        total: empty ? 0 : 1,
+        passed: !empty && status === "pass" ? 1 : 0,
+        failed: !empty && status === "fail" ? 1 : 0,
+        warnings: 0,
+        errors: 0,
+        skipped: 0,
+      },
+      results: empty ? [] : [{
+        testId: "cap-84-or-cap-88-fixture",
+        protocol,
+        surface: "xdr",
+        status,
+        summary: status === "fail" ? "CAP-88 mismatch" : "Fixture passed",
+        durationMs: 4,
+      }],
+    };
+  }
+
+  function setup(options: {
+    protocol?: 28 | 30;
+    wrapper?: "none" | "pass" | "fail-report" | "missing-report" | "protocol-mismatch";
+    status?: "pass" | "fail";
+  } = {}) {
+    const root = temporaryDirectory();
+    const protocol = options.protocol ?? 30;
+    const cell = buildMatrix(["v0.3.0"], ["protocol-30"], protocol).include[0]!;
+    const artifactRoot = path.join(root, "cell-facts");
+    const evidenceDir = path.join(artifactRoot, `cell-facts-${cell.cell_id}`);
+    mkdirSync(evidenceDir, { recursive: true });
+    writeFileSync(path.join(evidenceDir, "build.stdout"), "ok\n");
+    writeFileSync(path.join(evidenceDir, "build.stderr"), "");
+    writeFileSync(path.join(evidenceDir, "stderr.txt"), "");
+    writeFileSync(path.join(evidenceDir, "exit-code.txt"), options.status === "fail" ? "1\n" : "0\n");
+    writeFileSync(path.join(evidenceDir, "report.json"), JSON.stringify(reportFor(protocol, options.status ?? "pass")));
+    const wrapperMode = options.wrapper ?? "none";
+    if (wrapperMode !== "none") {
+      writeFileSync(path.join(evidenceDir, "wrapper-exit-code.txt"), wrapperMode === "pass" ? "0\n" : "1\n");
+      writeFileSync(path.join(evidenceDir, "wrapper-summary.md"), "# summary\n");
+      writeFileSync(path.join(evidenceDir, "wrapper-status.txt"), `${options.status ?? "pass"}\n`);
+      if (wrapperMode === "missing-report") {
+        writeFileSync(path.join(evidenceDir, "wrapper-report.json"), "{ broken");
+      } else if (wrapperMode === "protocol-mismatch") {
+        writeFileSync(path.join(evidenceDir, "wrapper-report.json"), JSON.stringify(reportFor(28, options.status ?? "pass")));
+      } else if (wrapperMode === "fail-report") {
+        writeFileSync(path.join(evidenceDir, "wrapper-report.json"), JSON.stringify(reportFor(protocol, "fail")));
+        writeFileSync(path.join(evidenceDir, "wrapper-status.txt"), "fail\n");
+      } else {
+        writeFileSync(path.join(evidenceDir, "wrapper-report.json"), JSON.stringify(reportFor(protocol, "pass")));
+      }
+    }
+    const facts = writeCellFacts({
+      evidenceDir,
+      env: {
+        CELL_ID: cell.cell_id,
+        ENGINE_REF: cell.engine_ref,
+        PACK_REF: cell.pack_ref,
+        PROTOCOL: String(protocol),
+        EXECUTION_MODE: "offline-xdr",
+        ENGINE_COMMIT,
+        FIXTURES_COMMIT,
+        ACTION_COMMIT,
+        RUN_URL,
+        ENGINE_CHECKOUT_OUTCOME: "success",
+        FIXTURES_CHECKOUT_OUTCOME: "success",
+        BUILD_OUTCOME: "success",
+        CHECK_OUTCOME: "success",
+        ...(wrapperMode === "none" ? {} : { WRAPPER_OUTCOME: "success" }),
+      },
+    });
+    const result = collectResults({
+      matrixJson: { include: [cell] },
+      prepareResult: "success",
+      matrixResult: "success",
+      artifactRoot,
+      expectations: [],
+      actionCommit: ACTION_COMMIT,
+      runUrl: RUN_URL,
+      executionMode: "offline-xdr",
+    });
+    return { facts, result };
+  }
+
+  it("records protocol 30 in cell facts and rejects a report for the wrong protocol", () => {
+    const ok = setup({ protocol: 30 });
+    expect(ok.facts.protocol).toBe(30);
+    expect(ok.facts.evidenceError).toBeNull();
+    expect(ok.result.cells[0]!.classification).toBe("supported");
+
+    const root = temporaryDirectory();
+    const cell = buildMatrix(["v0.3.0"], ["protocol-30"], 30).include[0]!;
+    const dir = path.join(root, `cell-facts-${cell.cell_id}`);
+    mkdirSync(dir, { recursive: true });
+    for (const name of ["build.stdout", "build.stderr", "stderr.txt"]) writeFileSync(path.join(dir, name), "");
+    writeFileSync(path.join(dir, "exit-code.txt"), "0\n");
+    writeFileSync(path.join(dir, "report.json"), JSON.stringify(reportFor(28)));
+    const facts = writeCellFacts({
+      evidenceDir: dir,
+      env: {
+        CELL_ID: cell.cell_id, ENGINE_REF: cell.engine_ref, PACK_REF: cell.pack_ref, PROTOCOL: "30",
+        EXECUTION_MODE: "offline-xdr", ENGINE_COMMIT, FIXTURES_COMMIT, ACTION_COMMIT, RUN_URL,
+        ENGINE_CHECKOUT_OUTCOME: "success", FIXTURES_CHECKOUT_OUTCOME: "success",
+        BUILD_OUTCOME: "success", CHECK_OUTCOME: "success",
+      },
+    });
+    expect(facts.evidenceError).toMatch(/targetProtocol/);
+  });
+
+  it("classifies a valid Action-wrapper run separately from the CLI result", () => {
+    const { facts, result } = setup({ protocol: 30, wrapper: "pass" });
+    expect(facts.wrapper).not.toBeNull();
+    expect(facts.wrapper?.summaryWritten).toBe(true);
+    expect(result.cells[0]!.classification).toBe("supported");
+    expect(result.cells[0]!.wrapperClassification).toBe("supported");
+    expect(result.hasFailures).toBe(false);
+    expect(result.table).toContain("| Engine | Pack | Classification | Wrapper | Reason | Evidence |");
+  });
+
+  it("does not let a CLI pass hide a failing or incomplete Action-wrapper cell", () => {
+    const failedWrapper = setup({ protocol: 30, wrapper: "fail-report" });
+    expect(failedWrapper.result.cells[0]!.classification).toBe("supported");
+    expect(failedWrapper.result.cells[0]!.wrapperClassification).toBe("unexpected-failure");
+    expect(failedWrapper.result.hasFailures).toBe(true);
+
+    const missingReport = setup({ protocol: 30, wrapper: "missing-report" });
+    expect(missingReport.result.cells[0]!.classification).toBe("supported");
+    expect(missingReport.result.cells[0]!.wrapperClassification).toBe("infrastructure");
+    expect(missingReport.result.hasFailures).toBe(true);
+
+    const wrongProtocol = setup({ protocol: 30, wrapper: "protocol-mismatch" });
+    expect(wrongProtocol.result.cells[0]!.wrapperClassification).toBe("infrastructure");
+  });
+});

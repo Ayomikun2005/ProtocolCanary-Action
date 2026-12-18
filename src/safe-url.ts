@@ -17,6 +17,9 @@ function rawAuthority(rawUrl: string): string | undefined {
  * be normalized into a trusted hostname.
  */
 export function parseSafeHttpsUrl(rawUrl: string): SafeHttpsUrlResult {
+  if (rawUrl !== rawUrl.trim()) {
+    return { reason: "leading or trailing whitespace is not allowed in URLs" };
+  }
   const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(rawUrl);
   if (schemeMatch === null) {
     return { reason: "an absolute HTTPS URL with an authority is required" };
@@ -40,7 +43,7 @@ export function parseSafeHttpsUrl(rawUrl: string): SafeHttpsUrlResult {
   }
   for (const character of rawUrl) {
     const code = character.charCodeAt(0);
-    if (code <= 0x1f || code === 0x7f) {
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
       return { reason: "control characters are not allowed in URLs" };
     }
   }

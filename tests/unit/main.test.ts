@@ -33,6 +33,7 @@ const {
   endGroupMock,
   uploadReceiptMock,
   uploadReportMock,
+  uploadDiagnosticsMock,
   renderJUnitReportMock,
   receiptWriteFailure,
 } = vi.hoisted(() => ({
@@ -53,6 +54,7 @@ const {
   endGroupMock: vi.fn(),
   uploadReceiptMock: vi.fn(),
   uploadReportMock: vi.fn(),
+  uploadDiagnosticsMock: vi.fn(),
   renderJUnitReportMock: vi.fn(),
   receiptWriteFailure: { enabled: false },
 }));
@@ -140,7 +142,7 @@ vi.mock("../../src/summary", async (importOriginal) => {
 // *naming* itself is covered by tests/unit/artifact.test.ts.
 vi.mock("../../src/artifact", async (importOriginal) => {
   const actual = await importOriginal<typeof artifactModule>();
-  return { ...actual, uploadReceipt: uploadReceiptMock, uploadReport: uploadReportMock };
+  return { ...actual, uploadReceipt: uploadReceiptMock, uploadReport: uploadReportMock, uploadDiagnostics: uploadDiagnosticsMock };
 });
 
 import { run } from "../../src/main";
@@ -237,6 +239,11 @@ describe("run", () => {
       uploaded: true,
       name: "stellar-protocol-canary-report",
       id: 100,
+    });
+    uploadDiagnosticsMock.mockReset().mockResolvedValue({
+      uploaded: true,
+      name: "stellar-canary-diagnostics-123",
+      id: 101,
     });
     delete process.env.GITHUB_ACTION;
 
@@ -1594,5 +1601,114 @@ describe("run", () => {
       expectFailureOutputs();
       expect(ensureCanaryInstalledMock).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("opt-in diagnostics bundle (#789)", () => {
+  it("does not produce diagnostics when disabled on execution failure", async () => {
+    runCheckMock.mockRejectedValueOnce(new TimeoutError("timed out", "", "secret stderr"));
+    getInputsMock.mockReturnValue({ ...INPUTS, diagnostics: false });
+
+    await run();
+
+    expect(uploadDiagnosticsMock).not.toHaveBeenCalled();
+    expect(setOutputMock).not.toHaveBeenCalledWith("diagnostics-path", expect.anything());
+  });
+
+  it("produces a redacted diagnostics bundle for an eligible failure when enabled", async () => {
+    const secret = "ghp_" + "a".repeat(36);
+    process.env.DIAGNOSTICS_TEST_SECRET = "env-secret-value-never-in-bundle";
+    delete process.env.DIAGNOSTICS_TEST_SECRET;
+    runCheckMock.mockRejectedValueOnce(new TimeoutError("install secret " + secret, "", `stderr ${secret}`));
+    getInputsMock.mockReturnValue({ ...INPUTS, diagnostics: true, reportRetentionDays: 7 });
+
+    await run();
+
+    expect(uploadDiagnosticsMock).toHaveBeenCalledTimes(1);
+    const [diagnosticsPath, retention] = uploadDiagnosticsMock.mock.calls[0]!;
+    expect(String(diagnosticsPath)).toContain("stellar-canary-diagnostics-");
+    expect(retention).toBe(7);
+    const raw = fs.readFileSync(String(diagnosticsPath), "utf8");
+    const bundle = JSON.parse(raw) as Record<string, unknown>;
+    expect(bundle.kind).toBe("stellar-canary-diagnostics");
+    expect(raw).not.toContain(secret);
+    expect(raw).not.toContain("env-secret-value-never-in-bundle");
+    expect(raw).not.toContain("process.env");
+    expect(raw).not.toContain("GITHUB_TOKEN");
+    expect(raw).toContain("[REDACTED]");
+    expect(setFailedMock).toHaveBeenCalled();
+    expect(setOutputMock).toHaveBeenCalledWith("diagnostics-artifact-name", "stellar-canary-diagnostics-123");
+    fs.rmSync(String(diagnosticsPath), { force: true });
+  });
+
+  it("keeps the original execution failure when diagnostics upload fails", async () => {
+    runCheckMock.mockRejectedValueOnce(new TimeoutError("original failure", "", "stderr detail"));
+    getInputsMock.mockReturnValue({ ...INPUTS, diagnostics: true });
+    uploadDiagnosticsMock.mockResolvedValueOnce({ uploaded: false, reason: "artifact service down" });
+
+    await run();
+
+    expect(setFailedMock.mock.calls.map((call) => String(call[0])).join("\n")).toContain("original failure");
+    expect(warningMock.mock.calls.map((call) => String(call[0])).join("\n")).toContain("artifact service down");
+    const diagnosticsPath = setOutputMock.mock.calls.find((call) => call[0] === "diagnostics-path")?.[1];
+    if (diagnosticsPath) fs.rmSync(String(diagnosticsPath), { force: true });
+  });
+
+  it("keeps the original execution failure when creating diagnostics throws", async () => {
+    runCheckMock.mockRejectedValueOnce(new TimeoutError("original failure", "", "stderr detail"));
+    getInputsMock.mockReturnValue({ ...INPUTS, diagnostics: true });
+    uploadDiagnosticsMock.mockRejectedValueOnce(new Error("unexpected upload crash"));
+
+    await expect(run()).resolves.toBeUndefined();
+    expect(setFailedMock.mock.calls.map((call) => String(call[0])).join("\n")).toContain("original failure");
+    const diagnosticsPath = setOutputMock.mock.calls.find((call) => call[0] === "diagnostics-path")?.[1];
+    if (diagnosticsPath) fs.rmSync(String(diagnosticsPath), { force: true });
+  });
+});
+
+describe("fixtures-dir relative to working-directory (#790)", () => {
+  let root: string;
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "canary-working-dir-"));
+    fs.mkdirSync(path.join(root, "project", "fixtures"), { recursive: true });
+  });
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("validates relative fixtures against working-directory and passes the same path to the engine", async () => {
+    const workingDirectory = path.join(root, "project");
+    const expected = path.join(workingDirectory, "fixtures");
+    getInputsMock.mockReturnValue({
+      ...INPUTS,
+      workingDirectory,
+      fixturesDir: "fixtures",
+    });
+    runCheckMock.mockResolvedValueOnce({ exitCode: 0, signal: null, stdout: JSON.stringify(PASS_REPORT), stderr: "" });
+
+    await run();
+
+    expect(setFailedMock).not.toHaveBeenCalled();
+    const args = runCheckMock.mock.calls[0]?.[1] as string[];
+    expect(args).toContain("--project-root");
+    expect(args).toContain(workingDirectory);
+    expect(args[args.indexOf("--fixtures-dir") + 1]).toBe(expected);
+  });
+
+  it("preserves an absolute fixtures-dir even when working-directory is set", async () => {
+    const workingDirectory = path.join(root, "project");
+    const absoluteFixtures = path.join(root, "project", "fixtures");
+    getInputsMock.mockReturnValue({
+      ...INPUTS,
+      workingDirectory,
+      fixturesDir: absoluteFixtures,
+    });
+    runCheckMock.mockResolvedValueOnce({ exitCode: 0, signal: null, stdout: JSON.stringify(PASS_REPORT), stderr: "" });
+
+    await run();
+
+    expect(setFailedMock).not.toHaveBeenCalled();
+    const args = runCheckMock.mock.calls[0]?.[1] as string[];
+    expect(args[args.indexOf("--fixtures-dir") + 1]).toBe(absoluteFixtures);
   });
 });

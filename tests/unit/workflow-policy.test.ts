@@ -22,19 +22,37 @@ const REPO_ROOT = path.join(__dirname, "..", "..");
 const WORKFLOWS_DIR = path.join(REPO_ROOT, ".github", "workflows");
 
 function getWorkflowFiles(): { filename: string; filepath: string; content: string }[] {
-  const files = fs.readdirSync(WORKFLOWS_DIR).filter((file) => file.endsWith(".yml") || file.endsWith(".yaml"));
-  return files.map((file) => ({
-    filename: file,
-    filepath: path.join(WORKFLOWS_DIR, file),
-    content: fs.readFileSync(path.join(WORKFLOWS_DIR, file), "utf8"),
+  const discovered: { filename: string; filepath: string }[] = [];
+  function visit(directory: string): void {
+    const entries = fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const filepath = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        visit(filepath);
+      } else if (entry.isFile() && (entry.name.endsWith(".yml") || entry.name.endsWith(".yaml"))) {
+        discovered.push({
+          filename: path.relative(WORKFLOWS_DIR, filepath).split(path.sep).join("/"),
+          filepath,
+        });
+      }
+    }
+  }
+  visit(WORKFLOWS_DIR);
+  return discovered.map((entry) => ({
+    ...entry,
+    content: fs.readFileSync(entry.filepath, "utf8"),
   }));
 }
 
 describe("workflow security and pinning policy (#408)", () => {
   const workflows = getWorkflowFiles();
 
-  it("finds workflow files in .github/workflows", () => {
+  it("finds workflow files recursively in .github/workflows", () => {
     expect(workflows.length).toBeGreaterThan(0);
+    const filenames = workflows.map((workflow) => workflow.filename);
+    expect(filenames).toContain("ci.yml");
+    expect(filenames).toContain("examples/matrix-check.yml");
+    expect(filenames).toContain("examples/matrix-aggregation.yml");
   });
 
   describe("top-level permissions key", () => {
@@ -106,9 +124,9 @@ describe("workflow security and pinning policy (#408)", () => {
  * Workflows are parsed with the `yaml` devDependency already used elsewhere in
  * the suite, not with line-oriented regexes, so nested `permissions:` and
  * `with:` blocks cannot be confused with the top-level ones. The files under
- * `.github/workflows/examples/` are documentation copied by users and are
- * never executed by GitHub, so they are outside this audit, exactly as the
- * #408 reader treats them.
+ * `.github/workflows/examples/` are documentation copied by users, but they
+ * are maintained workflow YAML in this repository, so both readers discover
+ * them recursively and apply the same applicable policy checks.
  */
 interface WorkflowStep {
   readonly name?: string;

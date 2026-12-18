@@ -13,6 +13,7 @@ export type CellClassification =
 export interface CellFacts {
   schemaVersion: 1;
   cellId: string;
+  protocol?: number;
   engineRef: string;
   packRef: string;
   executionMode: "offline-xdr";
@@ -37,6 +38,22 @@ export interface CellFacts {
   ranNoChecks: boolean;
   evidenceError: string | null;
   evidenceFiles: string[];
+  wrapper?: {
+    outcome: string;
+    exitCode: number | null;
+    evidenceError: string | null;
+    reportStatus: string | null;
+    statusOutput: string;
+    passed: number | null;
+    failures: number | null;
+    warnings: number | null;
+    errors: number | null;
+    total: number | null;
+    targetProtocol: number | null;
+    firstDiagnostic: string;
+    ranNoChecks: boolean;
+    summaryWritten: boolean;
+  } | null;
 }
 
 export interface ExpectationEntry {
@@ -57,6 +74,9 @@ export interface ClassifiedCell {
   classification: CellClassification;
   reason: string;
   evidence: string;
+  wrapperClassification?: string | null;
+  wrapperReason?: string | null;
+  wrapperEvidence?: string | null;
 }
 
 export function classifyCell(

@@ -4,9 +4,9 @@ This document describes `.github/workflows/compat-matrix.yml` and the evidence i
 
 ## Scope and execution mode
 
-The scheduled and manually dispatched matrix checks Engine CLI builds against selected Fixtures refs. Each cell checks out both refs, builds `stellar-canary` from that Engine ref, and invokes the CLI directly with the selected Fixture pack. The workflow does not invoke this repository's composite Action.
+The scheduled and manually dispatched matrix checks Engine CLI builds against selected Fixtures refs. Each cell checks out both refs, builds `stellar-canary` from that Engine ref, and runs both the CLI directly and this repository's Action wrapper against the same pair and fixture pack.
 
-Every matrix cell targets Protocol 28 and uses `tests/fixtures/real-engine/offline.stellar-canary.toml`. That config enables XDR checks and disables RPC and Soroban checks. The matrix therefore executes local XDR assertions and does not query Testnet or Futurenet. RPC and Soroban results are outside this matrix's coverage. The report records `executionMode: "offline-xdr"` and the job summary repeats that scope.
+The default Protocol 28 lane is unchanged. Manual dispatch may select `protocol: "30"` to exercise `fixtures/protocol-30` with `--protocol 30` and `tests/fixtures/real-engine/offline-protocol-30.stellar-canary.toml`, including the CAP-84 and CAP-88 XDR fixtures. Both configs enable XDR checks and disable RPC and Soroban checks, so the matrix remains offline and XDR-only and does not query Testnet or Futurenet. The report records `executionMode: "offline-xdr"`, each cell records its protocol, and the job summary repeats that scope. Cells that execute zero checks are classified `skipped` or invalid evidence, never `supported`.
 
 The `protocol-28` Fixtures tag resolves to commit `75ec2c293a44f09d9c8c1f76722a24a2334ac20a`. It is the immutable pack tag verified for the Protocol 28 release. The workflow also allows other refs, including the moving `main` branch, and records each resolved commit in the cell facts. A passing `offline-xdr` cell supports only the XDR checks that ran. It does not establish RPC, Soroban, full-pack or Action-wrapper compatibility.
 
@@ -14,9 +14,9 @@ The live Testnet and Futurenet canary is kept in `.github/workflows/weekly-live.
 
 ### Action-wrapper coverage
 
-This matrix builds and calls the Engine CLI directly. It does not load `action.yml` or invoke `src/main.run()` for each selected Engine and Fixtures pair, so it is not a three-component compatibility test.
+For every selected Engine/Fixtures pair the matrix cell also runs `scripts/run-matrix-action-wrapper.mjs`, which invokes the checked-in Action entrypoint (`dist/index.js`) with the selected Engine binary, protocol, fixture pack, and deterministic offline config. It verifies the Action forwards the selected protocol and fixture directory, handles success and representative failure exit codes, writes the job summary, and produces a report. The raw wrapper report, status output, exit code, summary, stdout and stderr are retained in the cell artifact alongside the CLI evidence.
 
-`.github/workflows/engine-compat.yml` separately runs `tests/integration/real-engine.test.ts`, which calls the Action's `run()` function with real Engine binaries and a small Action-owned offline XDR fixture. `.github/workflows/weekly-live.yml` separately invokes the composite Action with an external Fixtures checkout and live networks. Neither workflow exercises every pair selected by this matrix. Per-pair Action-wrapper integration remains separate maintenance work.
+CLI-only and Action-wrapper classifications are separate (`classification` and `wrapperClassification` in `compat-matrix.json`, and separate columns in the summary table). A CLI pass never marks a failing or incomplete wrapper cell as supported; an infrastructure or unexpected wrapper failure fails the workflow.
 
 ## Verified compatibility limits
 
@@ -54,8 +54,9 @@ Matrix cells run independently with fail-fast disabled. The collector runs with 
 Each cell uploads a unique `cell-facts-<cellId>` artifact. It contains `cell-facts.json` and the raw files produced by the build and CLI check. The facts record:
 
 - Engine ref and resolved commit, Fixtures ref and resolved commit, and Action commit;
-- the `offline-xdr` execution mode;
+- the protocol (28 or 30) and `offline-xdr` execution mode;
 - checkout, build and CLI outcomes, including the CLI exit code;
+- the Action-wrapper step outcome, exit code, status output, summary/report presence and wrapper classification;
 - validated CLI status and counts when a valid report exists;
 - the first diagnostic, any report error, the CLI failure kind, and the exact evidence file names.
 
@@ -98,4 +99,4 @@ the engine version you use.
 
 ## Regression tests
 
-`tests/unit/compat-matrix-inputs.test.ts` covers ref splitting and validation. `tests/unit/compat-matrix-results.test.ts` covers fact creation, raw artifact validation, report-less Soroban and XDR fixture parse errors, transport failures, and collection. `tests/unit/classify-compat.test.ts` covers classification boundaries and workflow failure behavior.
+`tests/unit/compat-matrix-inputs.test.ts` covers ref splitting, protocol selection and validation. `tests/unit/compat-matrix-results.test.ts` covers fact creation, protocol matching, Action-wrapper facts and separate classifications, raw artifact validation, report-less Soroban and XDR fixture parse errors, transport failures, and collection. `tests/unit/classify-compat.test.ts` covers classification boundaries and workflow failure behavior. `tests/unit/compat-matrix-workflow.test.ts` covers the workflow-level Protocol 30 and Action-wrapper wiring.
