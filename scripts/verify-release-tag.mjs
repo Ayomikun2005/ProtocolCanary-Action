@@ -2,6 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 /**
  * Validates a release tag against package.json version and CHANGELOG.md headings.
@@ -41,6 +42,14 @@ export function verifyReleaseTag(tag, rootDir = process.cwd()) {
   } catch (err) {
     throw new Error(`Failed to parse package.json: ${err instanceof Error ? err.message : String(err)}`);
   }
+  if (typeof pkg !== "object" || pkg === null || Array.isArray(pkg)) {
+    throw new Error("Invalid package.json: expected a JSON object with a non-empty string version.");
+  }
+  if (typeof pkg.version !== "string" || pkg.version.trim() === "") {
+    throw new Error(
+      `Invalid package.json version ${JSON.stringify(pkg.version)}: expected a non-empty string.`,
+    );
+  }
 
   if (pkg.version !== tagVersion) {
     throw new Error(
@@ -72,8 +81,18 @@ export function verifyReleaseTag(tag, rootDir = process.cwd()) {
   return { tag: trimmedTag, version: tagVersion };
 }
 
+/** Exact CLI-entry check based on resolved paths; returns false when argv[1] is absent. */
+export function isDirectCliExecution(moduleUrl = import.meta.url, argv1 = process.argv[1]) {
+  if (typeof argv1 !== "string" || argv1.trim() === "") return false;
+  try {
+    return fileURLToPath(moduleUrl) === path.resolve(argv1);
+  } catch {
+    return false;
+  }
+}
+
 // When executed directly as CLI
-if (process.argv[1] && import.meta.url.endsWith(path.basename(process.argv[1]))) {
+if (isDirectCliExecution()) {
   const tag = process.argv[2] || process.env.RELEASE_TAG || process.env.GITHUB_REF_NAME;
   try {
     const result = verifyReleaseTag(tag);
