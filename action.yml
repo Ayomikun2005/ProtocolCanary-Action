@@ -270,17 +270,20 @@ inputs:
 
   fail-on-warning:
     description: >-
-      Fail the check when Protocol Canary reports warnings. This input is
-      ignored with a warning until Protocol-Canary releases a version that
-      supports `--fail-on-warning`; it defaults to `false`.
+      Fail the check when Protocol Canary reports warnings. Forwarded as
+      `--fail-on-warning` for Protocol-Canary v0.3.0 and later. With an older
+      Engine version the input is not forwarded and a warning note names the
+      input and the required version. Defaults to `false`.
     required: false
     default: "false"
 
   offline:
     description: >-
-      Run without network fixtures. This input is ignored with a warning
-      until Protocol-Canary releases a version that supports `--offline`;
-      it defaults to `false`.
+      Skip network-dependent fixtures. Forwarded as `--offline` for
+      Protocol-Canary v0.3.0 and later (the same first release as
+      `fail-on-warning`). With an older Engine version the input is not
+      forwarded and a warning note names the input and the required version.
+      Defaults to `false`.
     required: false
     default: "false"
 

@@ -59,6 +59,11 @@ export function freshBuild(options: FreshBuildOptions = {}): FreshBuildResult {
     fs.cpSync(path.join(repoRoot, "scripts"), path.join(tmpDir, "scripts"), { recursive: true });
     fs.cpSync(path.join(repoRoot, "package.json"), path.join(tmpDir, "package.json"));
     fs.cpSync(path.join(repoRoot, "tsconfig.json"), path.join(tmpDir, "tsconfig.json"));
+    fs.mkdirSync(path.join(tmpDir, "tests", "fixtures"), { recursive: true });
+    fs.cpSync(
+      path.join(repoRoot, "tests", "fixtures", "bundle-guard.json"),
+      path.join(tmpDir, "tests", "fixtures", "bundle-guard.json"),
+    );
     fs.symlinkSync(path.join(repoRoot, "node_modules"), path.join(tmpDir, "node_modules"), "junction");
 
     const bundlePath = path.join(tmpDir, "dist", "index.js");

@@ -275,6 +275,42 @@ describe("buildChildEnvironment: engine-env-passthrough", () => {
     expect(env).toEqual({ PATH: "/usr/bin" });
     expect(forwarded).toEqual([]);
   });
+
+  it("refuses a denied sensitive variable passed directly in the passthrough list", () => {
+    const source = {
+      PATH: "/usr/bin",
+      SSH_AUTH_SOCK: "/tmp/ssh.sock",
+      DOCKER_AUTH_CONFIG: '{"auths":{}}',
+    };
+    const { env, forwarded } = buildChildEnvironment(source, "linux", [
+      "SSH_AUTH_SOCK",
+      "DOCKER_AUTH_CONFIG",
+    ]);
+
+    expect(env).toEqual({ PATH: "/usr/bin" });
+    expect(forwarded).toEqual([]);
+    expect(env).not.toHaveProperty("SSH_AUTH_SOCK");
+    expect(env).not.toHaveProperty("DOCKER_AUTH_CONFIG");
+  });
+
+  it("does not duplicate or report a name already included by the default allow-list", () => {
+    for (const platform of ["linux", "win32"] as const) {
+      const source = platform === "win32" ? { Path: "C:\\\\tools" } : { PATH: "/usr/bin" };
+      const { env, forwarded } = buildChildEnvironment(source, platform, ["PATH"]);
+      expect(env).toEqual(source);
+      expect(Object.keys(env)).toHaveLength(1);
+      expect(forwarded).toEqual([]);
+    }
+  });
+
+  it("skips a requested passthrough variable whose source value is undefined", () => {
+    const source: NodeJS.ProcessEnv = { PATH: "/usr/bin", LD_LIBRARY_PATH: undefined };
+    const { env, forwarded } = buildChildEnvironment(source, "linux", ["LD_LIBRARY_PATH"]);
+
+    expect(env).toEqual({ PATH: "/usr/bin" });
+    expect(forwarded).toEqual([]);
+    expect(env).not.toHaveProperty("LD_LIBRARY_PATH");
+  });
 });
 
 describe("allow/deny constants", () => {
