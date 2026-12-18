@@ -296,7 +296,7 @@ describe("example matrix aggregation JSON-first behavior (#828) and checkout cre
 
   it("sets persist-credentials: false on every checkout in the example workflows", () => {
     for (const source of [WORKFLOW_SOURCE, CHECK_SOURCE_TEXT]) {
-      expect(source).toMatch(/uses: actions\/checkout@[^\n]+\n\s+with:\n\s+persist-credentials: false/);
+      expect(source).toMatch(/uses: actions\/checkout@[^\r\n]+\r?\n\s+with:\r?\n\s+persist-credentials: false/);
     }
   });
 });
