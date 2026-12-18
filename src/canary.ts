@@ -331,7 +331,14 @@ function httpsGetFileAttempt(url: string, destPath: string, timeoutMs: number): 
       responseBody?.destroy();
       request?.destroy();
       const removePartial = (): void => {
-        fs.rm(destPath, { force: true }, (cleanupError) => reject(cleanupError ?? error));
+        fs.rm(destPath, { force: true }, (cleanupError) => {
+          if (cleanupError !== undefined) {
+            core.debug(
+              `Could not remove partial download ${destPath}: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`,
+            );
+          }
+          reject(error);
+        });
       };
       if (file !== undefined && !file.closed) {
         file.once("close", removePartial);
@@ -1375,12 +1382,29 @@ interface DiscoveryResult {
  * exactly one regular file matching `targetName`. Rejects symlinks,
  * directories, path escapes, missing binaries, and duplicate binaries.
  */
+const MAX_EXTRACTED_DISCOVERY_DEPTH = 32;
+
 function discoverExtractedBinary(extractDir: string, targetName: string): DiscoveryResult {
   const canonicalExtractDir = path.resolve(extractDir);
+  const platformPath = process.platform === "win32" ? path.win32 : path;
+  const canonicalPlatformRoot = platformPath.resolve(canonicalExtractDir);
   const foundBinaries: string[] = [];
   let hasUnsafeEntry = false;
 
-  function traverse(currentDir: string): void {
+  function isContained(candidate: string): boolean {
+    const resolved = platformPath.resolve(candidate);
+    const relative = platformPath.relative(canonicalPlatformRoot, resolved);
+    return (
+      relative === "" ||
+      (relative !== ".." && !relative.startsWith(`..${platformPath.sep}`) && !platformPath.isAbsolute(relative))
+    );
+  }
+
+  function traverse(currentDir: string, depth: number): void {
+    if (depth > MAX_EXTRACTED_DISCOVERY_DEPTH) {
+      hasUnsafeEntry = true;
+      return;
+    }
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(currentDir, { withFileTypes: true });
@@ -1392,8 +1416,7 @@ function discoverExtractedBinary(extractDir: string, targetName: string): Discov
     for (const entry of entries) {
       const fullPath = path.join(currentDir, entry.name);
       const resolvedPath = path.resolve(fullPath);
-
-      if (!resolvedPath.startsWith(canonicalExtractDir + path.sep) && resolvedPath !== canonicalExtractDir) {
+      if (!isContained(resolvedPath)) {
         hasUnsafeEntry = true;
         continue;
       }
@@ -1415,7 +1438,7 @@ function discoverExtractedBinary(extractDir: string, targetName: string): Discov
         if (entry.name === targetName) {
           hasUnsafeEntry = true;
         } else {
-          traverse(fullPath);
+          traverse(fullPath, depth + 1);
         }
       } else if (lstat.isFile()) {
         if (entry.name === targetName) {
@@ -1427,24 +1450,17 @@ function discoverExtractedBinary(extractDir: string, targetName: string): Discov
     }
   }
 
-  traverse(extractDir);
+  traverse(canonicalExtractDir, 0);
 
   if (hasUnsafeEntry) {
-    return {
-      errorReason: "contains invalid or unsafe entries (symlinks, directories, or path escapes)",
-    };
+    return { errorReason: "contains invalid or unsafe entries (symlinks, directories, or path escapes)" };
   }
   if (foundBinaries.length === 0) {
-    return {
-      errorReason: `contains no ${targetName} executable`,
-    };
+    return { errorReason: `contains no ${targetName} executable` };
   }
   if (foundBinaries.length > 1) {
-    return {
-      errorReason: `contains multiple ${targetName} executables`,
-    };
+    return { errorReason: `contains multiple ${targetName} executables` };
   }
-
   return { binaryPath: foundBinaries[0] };
 }
 
@@ -1609,8 +1625,8 @@ export async function installPrebuiltRelease(
     );
     return { binaryPath, version, origin: "release-asset" };
   } finally {
-    fs.rmSync(extractTmpDir, { recursive: true, force: true });
-    fs.rmSync(stagingDir, { recursive: true, force: true });
+    fs.rmSync(extractTmpDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    fs.rmSync(stagingDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
@@ -1812,7 +1828,14 @@ export async function ensureCanaryInstalled(
   if (fs.existsSync(existingPath)) {
     const origin = await hasValidInstallDigest(existingPath) ? readInstalledOrigin(existingPath) : undefined;
     if (origin !== undefined) {
-      await verifyInstalledBinary(existingPath, resolved, token, origin, strictIntegrity);
+      try {
+        await verifyInstalledBinary(existingPath, resolved, token, origin, strictIntegrity);
+      } catch (error) {
+        fs.rmSync(existingPath, { force: true, maxRetries: 5, retryDelay: 100 });
+        fs.rmSync(digestSidecarPath(existingPath), { force: true, maxRetries: 5, retryDelay: 100 });
+        fs.rmSync(originSidecarPath(existingPath), { force: true, maxRetries: 5, retryDelay: 100 });
+        throw error;
+      }
       const version = await getInstalledVersion(existingPath, VERSION_PROBE_TIMEOUT_MS, [], childEnv);
       if (version === resolved.version) {
         core.info(`Found stellar-canary ${version} already installed in the Action-owned root.`);
