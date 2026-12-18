@@ -46,6 +46,12 @@ export function parseSafeHttpsUrl(rawUrl: string): SafeHttpsUrlResult {
     if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) {
       return { reason: "control characters are not allowed in URLs" };
     }
+    if (code >= 0x80 && code <= 0x9f) {
+      return { reason: "C1 control characters are not allowed in URLs" };
+    }
+  }
+  if (rawUrl.trim() !== rawUrl) {
+    return { reason: "leading or trailing whitespace is not allowed in URLs" };
   }
 
   let url: URL;
