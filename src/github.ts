@@ -106,7 +106,9 @@ function requestOnce(
       headers.Authorization = `Bearer ${token}`;
     }
 
-    const request = https.get(url, { headers, timeout: timeoutMs }, (response) => {
+    let request: ReturnType<typeof https.get>;
+    try {
+      request = https.get(url, { headers, timeout: timeoutMs }, (response) => {
       if (response.statusCode !== 200) {
         response.resume();
         const status = response.statusCode;
@@ -141,7 +143,16 @@ function requestOnce(
                 ),
           );
         });
-    });
+      });
+    } catch (error) {
+      settleReject(
+        new GitHubRequestError(
+          `network error fetching ${url}: ${error instanceof Error ? error.message : String(error)}`,
+          "network",
+        ),
+      );
+      return;
+    }
 
     request.on("timeout", () => {
       request?.destroy(new GitHubRequestError(`timed out fetching ${url}`, "timeout"));

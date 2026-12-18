@@ -82,7 +82,32 @@ export function loadAllowlist(cwd = process.cwd(), fileName = ALLOWLIST_FILE) {
   if (!fs.existsSync(allowlistPath)) {
     throw new Error(`Allowlist file not found at ${allowlistPath}`);
   }
-  return JSON.parse(fs.readFileSync(allowlistPath, "utf8"));
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(allowlistPath, "utf8"));
+  } catch (error) {
+    throw new Error(
+      `Failed to parse allowlist ${allowlistPath}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`Invalid allowlist ${allowlistPath}: expected a JSON object.`);
+  }
+  if (parsed.allowedLicenses !== undefined && !Array.isArray(parsed.allowedLicenses)) {
+    throw new Error(`Invalid allowlist ${allowlistPath}: allowedLicenses must be an array.`);
+  }
+  if (parsed.allowedLicenses?.some((value) => typeof value !== "string")) {
+    throw new Error(`Invalid allowlist ${allowlistPath}: allowedLicenses entries must be strings.`);
+  }
+  if (
+    parsed.packageExceptions !== undefined &&
+    (typeof parsed.packageExceptions !== "object" ||
+      parsed.packageExceptions === null ||
+      Array.isArray(parsed.packageExceptions))
+  ) {
+    throw new Error(`Invalid allowlist ${allowlistPath}: packageExceptions must be an object.`);
+  }
+  return parsed;
 }
 
 /**
@@ -111,7 +136,18 @@ export function findPackageJson(name, fromDir) {
 export function resolveInstalledPackage(name, parentDir) {
   const pkgJsonPath = findPackageJson(name, parentDir);
   if (!pkgJsonPath) return null;
-  return { pkgJsonPath, pkg: JSON.parse(fs.readFileSync(pkgJsonPath, "utf8")) };
+  let pkg;
+  try {
+    pkg = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8"));
+  } catch (error) {
+    throw new Error(
+      `Could not read installed package manifest ${pkgJsonPath}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (typeof pkg !== "object" || pkg === null || Array.isArray(pkg)) {
+    throw new Error(`Invalid package manifest ${pkgJsonPath}: expected a JSON object.`);
+  }
+  return { pkgJsonPath, pkg };
 }
 
 /**
@@ -153,10 +189,15 @@ export function auditDependencyTree(tree, allowlist, options = {}) {
   const violations = [];
   const checked = new Map();
 
+  /** @type {Set<DependencyNode>} */
+  const activeNodes = new Set();
+
   /** @param {DependencyNode} node @param {string} parentDir @param {string[]} pathChain */
   function walk(node, parentDir, pathChain) {
     if (!node || !node.dependencies) return;
-
+    if (activeNodes.has(node)) return;
+    activeNodes.add(node);
+    try {
     for (const [name, dep] of Object.entries(node.dependencies)) {
       // `npm ls` can still report development-only edges that are physically installed
       // for CI. They are not part of the shipped production dependency graph, even
@@ -166,7 +207,29 @@ export function auditDependencyTree(tree, allowlist, options = {}) {
       }
 
       const currentChain = [...pathChain, `${name}@${dep.version || "unknown"}`];
-      const resolved = resolvePackage(name, parentDir);
+      if (activeNodes.has(dep)) {
+        violations.push({
+          package: name,
+          version: dep.version,
+          license: "CYCLE",
+          chain: currentChain.join(" -> "),
+          reason: "Cyclic dependency graph detected while auditing licenses",
+        });
+        continue;
+      }
+      let resolved;
+      try {
+        resolved = resolvePackage(name, parentDir);
+      } catch (error) {
+        violations.push({
+          package: name,
+          version: dep.version,
+          license: "INVALID_MANIFEST",
+          chain: currentChain.join(" -> "),
+          reason: `Installed package manifest could not be read: ${error instanceof Error ? error.message : String(error)}`,
+        });
+        continue;
+      }
 
       if (!resolved) {
         // If it's an optional dependency not present, ignore
@@ -184,6 +247,16 @@ export function auditDependencyTree(tree, allowlist, options = {}) {
       }
 
       const { pkg, pkgJsonPath } = resolved;
+      if (typeof pkg !== "object" || pkg === null || Array.isArray(pkg) || typeof pkgJsonPath !== "string") {
+        violations.push({
+          package: name,
+          version: dep.version,
+          license: "INVALID_MANIFEST",
+          chain: currentChain.join(" -> "),
+          reason: "Installed package manifest is not a valid JSON object",
+        });
+        continue;
+      }
       const version = pkg.version || dep.version;
       const pkgId = `${name}@${version}`;
 
@@ -222,6 +295,9 @@ export function auditDependencyTree(tree, allowlist, options = {}) {
       }
 
       walk(dep, path.dirname(pkgJsonPath), currentChain);
+    }
+    } finally {
+      activeNodes.delete(node);
     }
   }
 

@@ -315,3 +315,22 @@ describe("githubFetch", () => {
     });
   });
 });
+describe("githubFetch synchronous https.get throw (#864)", () => {
+  it("normalizes a synchronous TypeError into GitHubRequestError after retries", async () => {
+    vi.useFakeTimers();
+    vi.mocked(https.get).mockImplementation(() => {
+      throw new TypeError("synchronous bad options");
+    });
+
+    const pending = githubFetch(API_URL).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(250);
+    await vi.advanceTimersByTimeAsync(500);
+    const error = await pending;
+
+    expect(error).toBeInstanceOf(GitHubRequestError);
+    expect(error).toMatchObject({ kind: "network" });
+    expect((error as GitHubRequestError).message).toContain("synchronous bad options");
+    expect((error as GitHubRequestError).message).toContain("network error fetching");
+    expect(vi.mocked(https.get)).toHaveBeenCalledTimes(3);
+  });
+});

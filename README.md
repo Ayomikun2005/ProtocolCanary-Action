@@ -112,10 +112,14 @@ Two maintained example workflows cover that pattern
 - [`matrix-aggregation.yml`](.github/workflows/examples/matrix-aggregation.yml)
   adds an `aggregate` job that runs with `if: always()`, downloads every
   `report-*` artifact without merging them, and renders one consolidated
-  Markdown table into the GitHub job summary. A target whose report never
-  arrived is highlighted as **missing** in the table instead of crashing the
-  aggregation, so a partially-failed matrix still produces a single clear
-  overview.
+  Markdown table into the GitHub job summary. The structured JSON report is
+  the authoritative source for each leg; the leg status text file is used only
+  as an explicit fallback when no JSON report exists, and missing, malformed,
+  or incomplete reports are shown as missing/invalid/incomplete rather than a
+  pass. A target whose report never arrived is highlighted as **missing** in
+  the table instead of crashing the aggregation, so a partially-failed matrix
+  still produces a single clear overview. Both example workflows set
+  `persist-credentials: false` on checkout because they do not push.
 
 Both files live under `.github/workflows/examples/`, which GitHub does not
 execute — copy them into your own `.github/workflows/` and replace the
