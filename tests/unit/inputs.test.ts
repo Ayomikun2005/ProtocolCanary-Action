@@ -322,16 +322,11 @@ describe("getInputs", () => {
     expect(getInputs().rpcUrl).toBe("http://127.0.0.1:8000/soroban/rpc");
   });
 
-  it("rejects plain http for the IPv6 loopback [::1]", () => {
-    // Pins the current contract of isLocalHttp: the plain-http exemption
-    // matches only the literal hostnames "localhost" and "127.0.0.1", so
-    // the IPv6 loopback representation of the same machine is rejected even
-    // though it is a common way local Soroban RPC endpoints are addressed.
-    // This documents a known limitation rather than a regression; if IPv6
-    // loopback support is added intentionally later, update this test
-    // alongside that change.
+  it("accepts plain http for the IPv6 loopback [::1]", () => {
+    // The plain-http exemption covers localhost, 127.0.0.1 and the IPv6
+    // loopback [::1], which are all local development endpoints.
     process.env["INPUT_RPC-URL"] = "http://[::1]:8000/soroban/rpc";
-    expect(() => getInputs()).toThrow(InvalidInputError);
+    expect(getInputs().rpcUrl).toBe("http://[::1]:8000/soroban/rpc");
   });
 
   it("rejects plain http for a non-local host", () => {
@@ -1334,13 +1329,13 @@ describe("rejected rpc-url values never echo credentials (#510)", () => {
     expect(message).toContain("rpc.example.org");
     expect(message).toContain("/v1");
     expect(message).toContain("[REDACTED]");
-    expect(message).toContain("Must be an https:// URL (plain http:// is only accepted for localhost/127.0.0.1).");
+    expect(message).toContain("Must be an https:// URL (plain http:// is only accepted for localhost/127.0.0.1/[::1]).");
   });
 
   it("keeps the exact message shape for a rejected URL that carries no credentials", () => {
     expect(rejectionMessage("http://example.com/rpc")).toBe(
       'Invalid "rpc-url" input: http://example.com/rpc. Must be an https:// URL ' +
-        "(plain http:// is only accepted for localhost/127.0.0.1).",
+        "(plain http:// is only accepted for localhost/127.0.0.1/[::1]).",
     );
   });
 
@@ -1599,6 +1594,9 @@ describe("boolean inputs validation (#654)", () => {
 });
 
 describe("maskRpcUrlSecrets hardening (#866)", () => {
+  beforeEach(clearInputs);
+  afterEach(clearInputs);
+
   it("does not throw on query values containing encoded percent characters", () => {
     process.env["INPUT_RPC-URL"] = "https://example.com/rpc?key=100%25done";
     expect(() => getInputs()).not.toThrow();
@@ -1668,5 +1666,61 @@ describe("parseEngineEnvPassthrough platform casing (#867)", () => {
     withPlatform("linux", () => {
       expect(parseEngineEnvPassthrough("FOO,foo")).toEqual(["FOO", "foo"]);
     });
+  });
+});
+
+describe("fixtures-dir and network input normalization (#868)", () => {
+  beforeEach(clearInputs);
+  afterEach(clearInputs);
+
+  it("falls back to fixtures when fixtures-dir is empty or whitespace-only", () => {
+    process.env["INPUT_FIXTURES-DIR"] = "";
+    expect(getInputs().fixturesDir).toBe("fixtures");
+    process.env["INPUT_FIXTURES-DIR"] = "   \t  ";
+    expect(getInputs().fixturesDir).toBe("fixtures");
+  });
+
+  it("preserves a valid explicit fixtures-dir and network value", () => {
+    process.env["INPUT_FIXTURES-DIR"] = "  ./my-fixtures  ";
+    process.env.INPUT_NETWORK = " testnet ";
+    const inputs = getInputs();
+    expect(inputs.fixturesDir).toBe("./my-fixtures");
+    expect(inputs.network).toBe("testnet");
+  });
+
+  it.each(["\u0001", "\n", "\r", "\u007f", "\u0085"])(
+    "rejects control characters in fixtures-dir (%j)",
+    (control) => {
+      process.env["INPUT_FIXTURES-DIR"] = `fixtures${control}dir`;
+      expect(() => getInputs()).toThrow(InvalidInputError);
+    },
+  );
+
+  it.each(["\u0001", "\n", "\r", "\u007f", "\u0085"])(
+    "rejects control characters in network (%j)",
+    (control) => {
+      process.env.INPUT_NETWORK = `test${control}net`;
+      expect(() => getInputs()).toThrow(InvalidInputError);
+    },
+  );
+});
+
+describe("parseRpcUrl raw control characters and IPv6 loopback (#869)", () => {
+  beforeEach(clearInputs);
+  afterEach(clearInputs);
+
+  it.each(["\r", "\n", "\t"])("rejects raw %j before URL parsing", (control) => {
+    process.env["INPUT_RPC-URL"] = `https://example.com/rpc${control}path`;
+    expect(() => getInputs()).toThrow(/control characters/);
+  });
+
+  it("accepts plain http for the IPv6 loopback [::1]", () => {
+    process.env["INPUT_RPC-URL"] = "http://[::1]:8000/soroban/rpc";
+    expect(getInputs().rpcUrl).toBe("http://[::1]:8000/soroban/rpc");
+  });
+
+  it("still rejects plain http for non-local hosts", () => {
+    process.env["INPUT_RPC-URL"] = "http://example.com/rpc";
+    expect(() => getInputs()).toThrow(/Must be an https:\/\/ URL/);
   });
 });

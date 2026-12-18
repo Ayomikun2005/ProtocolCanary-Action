@@ -1,5 +1,7 @@
 import * as core from "@actions/core";
 import { spawn } from "node:child_process";
+import type { ChildProcessByStdio } from "node:child_process";
+import type { Readable } from "node:stream";
 import * as path from "node:path";
 import * as fs from "node:fs";
 
@@ -40,6 +42,14 @@ export interface CheckExecutionResult {
  * annotations from, and running Canary a second time to get a different
  * format is explicitly out of scope (one invocation drives everything).
  */
+function samePathForPlatform(left: string, right: string): boolean {
+  if (left === right) return true;
+  if (process.platform !== "win32") return false;
+  const winLeft = path.win32.normalize(left.replace(/\//g, "\\")).toLowerCase();
+  const winRight = path.win32.normalize(right.replace(/\//g, "\\")).toLowerCase();
+  return winLeft === winRight || path.win32.relative(winLeft, winRight) === "";
+}
+
 export function buildCheckArgs(inputs: ActionInputs, engineVersion?: string): string[] {
   const args = ["check", "--format", "json"];
 
@@ -65,7 +75,7 @@ export function buildCheckArgs(inputs: ActionInputs, engineVersion?: string): st
   // precisely the case that needs the flag, and failing loudly there — an
   // engine without the flag reports a clear usage error — beats silently
   // checking the wrong directory.
-  if (inputs.workingDirectory !== undefined && inputs.workingDirectory !== path.resolve(".")) {
+  if (inputs.workingDirectory !== undefined && !samePathForPlatform(inputs.workingDirectory, path.resolve("."))) {
     args.push("--project-root", inputs.workingDirectory);
   }
   args.push("--fixtures-dir", inputs.fixturesDir);
@@ -389,7 +399,7 @@ export interface JUnitRenderOutcome {
  * `.json` suffix (or the whole path when it has none) plus `.junit.xml`, so
  * both files always live in the same directory. */
 export function junitFilePath(reportPath: string): string {
-  return reportPath.endsWith(".json") ? `${reportPath.slice(0, -5)}.junit.xml` : `${reportPath}.junit.xml`;
+  return reportPath.toLowerCase().endsWith(".json") ? `${reportPath.slice(0, -5)}.junit.xml` : `${reportPath}.junit.xml`;
 }
 
 /**
@@ -650,9 +660,27 @@ export function runCheck(
     );
   }
   const sigkillGraceMs = options.sigkillGraceMs ?? SIGKILL_GRACE_MS;
+  if (!Number.isFinite(sigkillGraceMs) || sigkillGraceMs <= 0 || sigkillGraceMs > MAX_TIMER_MS) {
+    return Promise.reject(
+      new Error(
+        `Invalid sigkillGraceMs ${String(sigkillGraceMs)}: expected a positive finite number of milliseconds not ` +
+          `exceeding ${MAX_TIMER_MS} (Node's setTimeout limit).`,
+      ),
+    );
+  }
   const childEnv = options.env ?? buildChildEnvironment(process.env, process.platform).env;
   return new Promise((resolve, reject) => {
-    const child = spawn(binaryPath, args, { stdio: ["ignore", "pipe", "pipe"], env: childEnv });
+    let child: ChildProcessByStdio<null, Readable, Readable>;
+    try {
+      child = spawn(binaryPath, args, { stdio: ["ignore", "pipe", "pipe"], env: childEnv });
+    } catch (error) {
+      reject(
+        new CanaryExecutionFailedError(
+          `Failed to start ${binaryPath}: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
+      return;
+    }
 
     if (typeof child.stdout?.setEncoding === "function") {
       child.stdout.setEncoding("utf8");

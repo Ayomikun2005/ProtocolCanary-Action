@@ -332,10 +332,9 @@ describe("serializeReceipt contract pinning (#365)", () => {
    * the serializer. Pinning the behaviour here makes any future change a
    * deliberate one.
    */
-  it("emits a foreign receiptVersion verbatim rather than validating it", () => {
+  it("rejects a foreign receiptVersion instead of serializing it", () => {
     const future = { ...buildReceipt(report(), TS), receiptVersion: 7 } as unknown as Parameters<typeof serializeReceipt>[0];
-    const json = serializeReceipt(future);
-    expect(JSON.parse(json).receiptVersion).toBe(7);
+    expect(() => serializeReceipt(future)).toThrow(/Unsupported receipt version/);
   });
 
   it("drops keys the receipt model does not define", () => {
@@ -491,5 +490,34 @@ describe("receipt redaction boundary (#364)", () => {
     expect(receipt.engineCommit).toBe("unknown");
     expect(receipt.packDigest).toBe("unknown");
     expect(receipt.engineVersion).toBe("unknown");
+  });
+});
+
+describe("serializeReceipt validation (#883)", () => {
+  const valid = buildReceipt(report({ targetProtocol: 28, network: { name: "testnet", observedProtocol: 28 } }), TS);
+
+  it("rejects unsupported receipt versions before serialization", () => {
+    expect(() => serializeReceipt({ ...valid, receiptVersion: 2 as typeof RECEIPT_VERSION })).toThrow(/version/i);
+  });
+
+  it.each([NaN, Infinity, -Infinity, 0, -1, 1.5, "28"])(
+    "rejects invalid protocol value %j",
+    (protocol) => {
+      expect(() => serializeReceipt({ ...valid, protocol: protocol as never })).toThrow(/protocol/i);
+    },
+  );
+
+  it.each([NaN, Infinity, -Infinity, 0, -1, 1.5])(
+    "rejects invalid observedProtocol value %j",
+    (observedProtocol) => {
+      expect(() => serializeReceipt({ ...valid, observedProtocol: observedProtocol as never })).toThrow(
+        /observedProtocol/i,
+      );
+    },
+  );
+
+  it("accepts valid protocol values and the unknown sentinel", () => {
+    expect(JSON.parse(serializeReceipt({ ...valid, protocol: 30, observedProtocol: "unknown" })).protocol).toBe(30);
+    expect(JSON.parse(serializeReceipt({ ...valid, observedProtocol: "unknown" })).observedProtocol).toBe("unknown");
   });
 });
