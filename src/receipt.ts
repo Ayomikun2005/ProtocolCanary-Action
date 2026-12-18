@@ -167,13 +167,30 @@ export function buildReceipt(report: CanaryReport, timestamp: string = new Date(
  * value rather than protect one.
  */
 export function serializeReceipt(receipt: ExecutionReceipt): string {
+  if (receipt.receiptVersion !== RECEIPT_VERSION) {
+    throw new Error(
+      `Unsupported receipt version ${String(receipt.receiptVersion)}: expected ${String(RECEIPT_VERSION)}.`,
+    );
+  }
+  const validateProtocol = (value: unknown, field: string): number | typeof UNKNOWN => {
+    if (value === UNKNOWN) return UNKNOWN;
+    if (typeof value !== "number" || !Number.isFinite(value) || asProtocol(value) !== value) {
+      throw new Error(
+        `Invalid receipt ${field} ${String(value)}: expected a positive finite integer or "${UNKNOWN}".`,
+      );
+    }
+    return value;
+  };
   const ordered: ExecutionReceipt = {
     receiptVersion: receipt.receiptVersion,
     engineVersion: redactReceiptString(receipt.engineVersion),
     engineCommit: redactReceiptString(receipt.engineCommit),
     packDigest: redactReceiptString(receipt.packDigest),
-    protocol: receipt.protocol,
-    observedProtocol: receipt.observedProtocol,
+    protocol: validateProtocol(receipt.protocol, "protocol"),
+    observedProtocol:
+      receipt.observedProtocol === undefined
+        ? UNKNOWN
+        : validateProtocol(receipt.observedProtocol, "observedProtocol"),
     timestamp: redactReceiptString(receipt.timestamp),
   };
   return JSON.stringify(ordered, null, 2);

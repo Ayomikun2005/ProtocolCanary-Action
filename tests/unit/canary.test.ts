@@ -1868,6 +1868,43 @@ describe("prebuilt release install (issue #359)", () => {
         });
       }
 
+      it("rejects an oversized checksum manifest before downloading the archive (#792)", async () => {
+        const stagingBefore = packStagingDirs();
+        const releaseBody = JSON.stringify({
+          assets: [
+            { name: archiveName, browser_download_url: archiveUrl },
+            { name: "SHA256SUMS", browser_download_url: manifestUrl },
+          ],
+        });
+        let archiveRequested = false;
+        httpsGetMock.mockImplementation((url: string, _options: unknown, callback: (response: FakeResponse) => void) => {
+          const response = new FakeResponse(200);
+          const request = new FakeRequest();
+          let body = "";
+          if (url === fixtureRepoApiUrl) {
+            body = releaseBody;
+          } else if (url === manifestUrl) {
+            response.headers["content-length"] = String(MAX_CHECKSUM_MANIFEST_BYTES + 1);
+          } else {
+            archiveRequested = true;
+            response.statusCode = 404;
+          }
+          callback(response);
+          queueMicrotask(() => {
+            response.emit("data", body);
+            response.emit("end");
+          });
+          return request;
+        });
+        mockSpawnWithFakeTar(flatExtract);
+
+        await expect(downloadVerifiedPack(packVersion, packProtocol)).rejects.toThrow(/no usable checksum entry/);
+
+        expect(archiveRequested).toBe(false);
+        expect(spawnMock.mock.calls.filter((call) => call[0] === "tar")).toHaveLength(0);
+        expect(packStagingDirs()).toEqual(stagingBefore);
+      });
+
       it("rejects a mismatched archive before starting tar and removes staging files", async () => {
         const stagingBefore = packStagingDirs();
         const corruptedArchive = Buffer.from("corrupted archive bytes");

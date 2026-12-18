@@ -1,0 +1,7 @@
+version = 1
+protocol = 30
+
+[tests]
+xdr = true
+rpc = false
+soroban = false

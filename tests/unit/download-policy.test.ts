@@ -143,6 +143,34 @@ describe("evaluateRedirectHop", () => {
       expect(evaluateRedirectHop(GH, target, 0).allowed).toBe(false);
     }
   });
+
+  it("rejects negative and non-integer hop indexes explicitly", () => {
+    for (const hop of [-1, -0.5, 0.5, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const result = evaluateRedirectHop(GH, CDN, hop);
+      expect(result.allowed).toBe(false);
+      expect(result.reason).toContain("hop index");
+    }
+  });
+
+  it("enforces the exact maximum-hop boundary", () => {
+    for (let hop = 0; hop < MAX_REDIRECT_HOPS; hop += 1) {
+      expect(evaluateRedirectHop(GH, CDN, hop).allowed).toBe(true);
+    }
+    const firstRejected = evaluateRedirectHop(GH, CDN, MAX_REDIRECT_HOPS);
+    expect(firstRejected.allowed).toBe(false);
+    expect(firstRejected.reason).toContain(`maximum redirects (${MAX_REDIRECT_HOPS})`);
+  });
+
+  it.each([
+    "//%2e%2e@github.com/x",
+    "//github.com%2F.evil.example/x",
+    "\\\\%67ithub.com\\x",
+    "//user%40name@release-assets.githubusercontent.com/x",
+  ])("rejects percent characters in a protocol-relative authority (%s)", (target) => {
+    const result = evaluateRedirectHop(GH, target, 0);
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toContain("percent-encoded");
+  });
 });
 
 describe("getHeadersForUrl", () => {
@@ -175,6 +203,16 @@ describe("getHeadersForUrl", () => {
   it("includes a User-Agent even when a URL is rejected", () => {
     expect(getHeadersForUrl("http://api.github.com", { token: "secret" })["User-Agent"]).toBeDefined();
   });
+
+  it.each(["", "not a url", "https://[::1", "https://api.github.com:bad/repos", "://api.github.com"])(
+    "returns safe headers without Authorization for invalid URL input (%s)",
+    (url) => {
+      const headers = getHeadersForUrl(url, { token: "secret" });
+      expect(headers.Authorization).toBeUndefined();
+      expect(headers["User-Agent"]).toBeDefined();
+      expect(headers.Accept).toBeDefined();
+    },
+  );
 });
 
 describe("policy constants", () => {
@@ -209,5 +247,19 @@ describe("policy module isolation (#425)", () => {
     expect(source).not.toMatch(/from\s+["']node:http["']/);
     expect(source).not.toMatch(/require\(["']net["']\)/);
     expect(source).not.toMatch(/\bfetch\(/);
+  });
+});
+
+describe("getHeadersForUrl token validation (#861)", () => {
+  it.each(["", "   ", "tok\nen", "tok\u0000en", "tok\u007fen"])("ignores invalid token %j", (token) => {
+    const headers = getHeadersForUrl("https://api.github.com/repos/o/r", { token });
+    expect(headers.Authorization).toBeUndefined();
+  });
+
+  it("attaches a valid bearer token only for exact api.github.com", () => {
+    expect(getHeadersForUrl("https://api.github.com/repos/o/r", { token: "valid-token" }).Authorization).toBe(
+      "Bearer valid-token",
+    );
+    expect(getHeadersForUrl("https://example.test/x", { token: "valid-token" }).Authorization).toBeUndefined();
   });
 });

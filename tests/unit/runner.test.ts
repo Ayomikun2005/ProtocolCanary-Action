@@ -15,6 +15,7 @@ import type { ActionInputs } from "../../src/inputs";
 import {
   MAX_STDERR_CAPTURE_BYTES,
   MAX_STDOUT_CAPTURE_BYTES,
+  MAX_TIMER_MS,
   SIGKILL_GRACE_MS,
   STDERR_DROPPED_NOTICE,
   FIXTURE_SURFACE_CACHE_DIR_MIN_VERSION,
@@ -1579,5 +1580,57 @@ describe("runCheck capture limits at their exact boundaries (#514)", () => {
       expect(result.exitCode).toBe(3);
       expect(result.stdout).toBe("first");
     });
+  });
+});
+
+describe("runner validation and path boundaries (#887, #888)", () => {
+  beforeEach(() => {
+    spawnMock.mockClear();
+  });
+
+  it.each([0, -1, NaN, Infinity, MAX_TIMER_MS + 1])(
+    "rejects invalid sigkillGraceMs %j before spawning",
+    async (sigkillGraceMs) => {
+      await expect(
+        runCheck("fake-canary", ["check"], 1000, { sigkillGraceMs }),
+      ).rejects.toThrow(/sigkillGraceMs/);
+      expect(spawnMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("wraps a synchronous spawn throw in CanaryExecutionFailedError", async () => {
+    spawnMock.mockImplementationOnce(() => {
+      throw new Error("spawn exploded");
+    });
+    await expect(runCheck("fake-canary", ["check"], 1000)).rejects.toThrow(CanaryExecutionFailedError);
+    await expect(runCheck("fake-canary", ["check"], 1000)).rejects.toThrow(/Failed to start/);
+  });
+
+  it("handles synchronous spawn throw with non-Error values", async () => {
+    spawnMock.mockImplementationOnce(() => {
+      throw "string failure";
+    });
+    await expect(runCheck("fake-canary", ["check"], 1000)).rejects.toThrow(CanaryExecutionFailedError);
+  });
+
+  it("recognizes .json suffixes case-insensitively", () => {
+    expect(junitFilePath("/tmp/report.JSON")).toBe("/tmp/report.junit.xml");
+    expect(junitFilePath("/tmp/report.Json")).toBe("/tmp/report.junit.xml");
+    expect(junitFilePath("/tmp/report.json")).toBe("/tmp/report.junit.xml");
+    expect(junitFilePath("/tmp/report")).toBe("/tmp/report.junit.xml");
+  });
+
+  it("treats differing Windows drive-letter casing as the same working directory", async () => {
+    const original = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    try {
+      const cwd = path.resolve(".");
+      const args = buildCheckArgs({ ...BASE_INPUTS, workingDirectory: cwd.toUpperCase() });
+      expect(args).not.toContain("--project-root");
+      const other = buildCheckArgs({ ...BASE_INPUTS, workingDirectory: `${cwd}${path.sep}sub` });
+      expect(other).toContain("--project-root");
+    } finally {
+      if (original !== undefined) Object.defineProperty(process, "platform", original);
+    }
   });
 });
