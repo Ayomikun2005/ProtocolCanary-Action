@@ -68,6 +68,68 @@ describe("readResponseText", () => {
     expect(incoming.destroy).not.toHaveBeenCalled();
   });
 });
+describe("consumeResponse validation edge cases (#865)", () => {
+  it.each([0, -1, NaN, 1.5, Number.POSITIVE_INFINITY])(
+    "rejects invalid limit %s and destroys the response",
+    async (limit) => {
+      const incoming = response();
+      const pending = consumeResponse(
+        incoming as unknown as IncomingMessage,
+        "https://example.test/body",
+        limit,
+        vi.fn(),
+      );
+
+      await expect(pending).rejects.toThrow(/positive safe integer/);
+      expect(incoming.destroy).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("destroys the response when the URL is invalid", async () => {
+    const incoming = response();
+    const pending = consumeResponse(incoming as unknown as IncomingMessage, "not a url", 10, vi.fn());
+
+    await expect(pending).rejects.toThrow(/Invalid HTTP response URL/);
+    expect(incoming.destroy).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["non-numeric", "abc"],
+    ["negative", "-1"],
+    ["fractional", "1.5"],
+    ["unsafe integer", "99999999999999999999"],
+  ])("rejects a %s content-length header", async (_name, value) => {
+    const incoming = response({ "content-length": value });
+    const pending = consumeResponse(
+      incoming as unknown as IncomingMessage,
+      "https://example.test/body",
+      100,
+      vi.fn(),
+    );
+
+    await expect(pending).rejects.toThrow(/Content-Length/);
+    expect(incoming.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("rejects array-valued content-length headers unless they contain one valid value", async () => {
+    const multiple = response({ "content-length": ["2", "3"] } as unknown as IncomingMessage["headers"]);
+    await expect(
+      consumeResponse(multiple as unknown as IncomingMessage, "https://example.test/body", 100, vi.fn()),
+    ).rejects.toThrow(/Content-Length/);
+    expect(multiple.destroy).toHaveBeenCalledOnce();
+
+    const single = response({ "content-length": ["2"] } as unknown as IncomingMessage["headers"]);
+    const pending = consumeResponse(
+      single as unknown as IncomingMessage,
+      "https://example.test/body",
+      100,
+      vi.fn(),
+    );
+    single.emit("data", Buffer.from("ok"));
+    single.emit("end");
+    await expect(pending).resolves.toBeUndefined();
+  });
+});
 
 describe("consumeResponse stream lifecycle and limits (#899)", () => {
   const url = "https://example.test/body";

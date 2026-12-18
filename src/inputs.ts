@@ -580,28 +580,44 @@ function parseFixturesPackVersion(raw: string): string | undefined {
  * @param rpcUrl The validated RPC URL string (already validated as https:// or
  *   permitted plain http:// for localhost/127.0.0.1).
  */
+const MIN_SECRET_MASK_LENGTH = 4;
+
+/** Decodes a URL credential component without throwing on malformed percent-encoding. */
+function safeDecodeCredential(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function maskRpcUrlSecrets(rpcUrl: string, setSecret: (secret: string) => void): void {
   const parsed = new URL(rpcUrl);
   let hasSensitive = false;
 
+  const register = (value: string): void => {
+    if (value.length >= MIN_SECRET_MASK_LENGTH) {
+      setSecret(value);
+    }
+  };
+
   // 1. Username and password from URL userinfo.
-  if (parsed.username !== "") {
-    setSecret(parsed.username);
-    hasSensitive = true;
-  }
-  if (parsed.password !== "") {
-    setSecret(parsed.password);
-    hasSensitive = true;
+  for (const rawComponent of [parsed.username, parsed.password]) {
+    if (rawComponent !== "") {
+      hasSensitive = true;
+      const decoded = safeDecodeCredential(rawComponent);
+      register(decoded);
+      if (decoded !== rawComponent) {
+        register(rawComponent);
+      }
+    }
   }
 
-  // 2. Every query parameter value.
-  if (parsed.searchParams.size > 0) {
-    for (const [, value] of parsed.searchParams.entries()) {
-      const decodedValue = decodeURIComponent(value);
-      if (decodedValue !== "") {
-        setSecret(decodedValue);
-        hasSensitive = true;
-      }
+  // 2. Every query parameter value. URLSearchParams values are already decoded.
+  for (const [, value] of parsed.searchParams.entries()) {
+    if (value !== "") {
+      hasSensitive = true;
+      register(value);
     }
   }
 
@@ -609,8 +625,8 @@ function maskRpcUrlSecrets(rpcUrl: string, setSecret: (secret: string) => void):
   if (parsed.hash && parsed.hash.length > 1) {
     const fragment = parsed.hash.slice(1); // strip leading #
     if (fragment !== "") {
-      setSecret(fragment);
       hasSensitive = true;
+      register(fragment);
     }
   }
 
