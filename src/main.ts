@@ -166,23 +166,7 @@ function artifactDifferentiator(inputs: ActionInputs): string | undefined {
 /** Handles every case where Canary did not produce a usable report at all
  * (install failure, process error, timeout, or malformed JSON) —
  * distinct from a real compatibility failure per section 29. */
-async function handleExecutionFailure(
-  reason: string,
-  diagnostic: string,
-  annotate: boolean,
-  engineVersion: string = "",
-  inputs?: ActionInputs,
-  stdout: string = "",
-): Promise<void> {
-  core.setFailed(`Protocol Canary could not be executed.\n\nReason:\n${formatSafeDiagnosticTail(reason)}`);
-  if (annotate) {
-    emitExecutionFailureAnnotation(reason, diagnostic);
-  }
-  try {
-    await writeSummary(renderExecutionFailureMarkdown(reason, diagnostic));
-  } catch (error) {
-    core.setFailed(describeError(error));
-  }
+function setNoReportOutputs(engineVersion: string = ""): void {
   core.setOutput("status", "execution-failed");
   core.setOutput("passed", "0");
   core.setOutput("warnings", "0");
@@ -200,8 +184,33 @@ async function handleExecutionFailure(
   core.setOutput("pack-protocol", "");
   core.setOutput("pack-version", "");
   core.setOutput("pack-digest", "");
+  // Clear report-derived metadata rather than leaving a stale value from an
+  // earlier step or an unset output on a no-report failure (#791).
+  core.setOutput("report", "");
+  core.setOutput("receipt-path", "");
+  core.setOutput("junit-report-path", "");
   core.setOutput("artifact-name", "");
   core.setOutput("artifact-id", "");
+}
+
+async function handleExecutionFailure(
+  reason: string,
+  diagnostic: string,
+  annotate: boolean,
+  engineVersion: string = "",
+  inputs?: ActionInputs,
+  stdout: string = "",
+): Promise<void> {
+  core.setFailed(`Protocol Canary could not be executed.\n\nReason:\n${formatSafeDiagnosticTail(reason)}`);
+  if (annotate) {
+    emitExecutionFailureAnnotation(reason, diagnostic);
+  }
+  try {
+    await writeSummary(renderExecutionFailureMarkdown(reason, diagnostic));
+  } catch (error) {
+    core.setFailed(describeError(error));
+  }
+  setNoReportOutputs(engineVersion);
   if (inputs !== undefined) {
     await produceDiagnosticsBundle(inputs, reason, diagnostic, engineVersion, stdout);
   }
@@ -231,6 +240,7 @@ export async function run(): Promise<void> {
     inputs = getInputs();
   } catch (error) {
     core.setFailed(describeError(error));
+    setNoReportOutputs("");
     return;
   }
 
@@ -279,11 +289,18 @@ export async function run(): Promise<void> {
       if (inputs.annotations) {
         emitBaselineFailureAnnotation(reason);
       }
+      setNoReportOutputs("");
       return;
     }
   }
 
-  const resolved = await resolveVersion(inputs.version, { token: inputs.githubToken });
+  let resolved;
+  try {
+    resolved = await resolveVersion(inputs.version, { token: inputs.githubToken });
+  } catch (error) {
+    await handleExecutionFailure(describeError(error), "", inputs.annotations, "");
+    return;
+  }
   core.info(
     `Stellar Protocol Canary Action\nCanary version: ${resolved.version} (${resolved.tag}${
       resolved.commitSha !== undefined ? `@${resolved.commitSha.slice(0, 12)}` : ""
@@ -304,6 +321,7 @@ export async function run(): Promise<void> {
   const gateFailure = fixtureSurfaceCacheDirGateFailure(resolved.version, scopedInputs);
   if (gateFailure !== undefined) {
     core.setFailed(gateFailure);
+    setNoReportOutputs(resolved.version);
     return;
   }
 
@@ -419,6 +437,7 @@ export async function run(): Promise<void> {
       if (inputs.annotations) {
         emitBaselineFailureAnnotation(reason);
       }
+      setNoReportOutputs("");
       return;
     }
     core.info(

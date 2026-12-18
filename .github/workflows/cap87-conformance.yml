@@ -99,6 +99,13 @@ jobs:
           toolchain: 1.91.0
           components: rustfmt, clippy
 
+      - name: Count Engine CAP-87 scenarios
+        id: engine-count
+        shell: bash
+        run: |
+          cargo test --manifest-path engine/tests/cap87-env/Cargo.toml --test cap87_ml_dsa_env -- --list > engine-cap87-tests.txt
+          node scripts/cap87-scenarios.mjs engine-cap87-tests.txt docs/cap87-conformance.md >> "$GITHUB_OUTPUT"
+
       - name: Check Engine CAP-87 formatting
         id: engine-fmt
         run: cargo fmt --manifest-path engine/tests/cap87-env/Cargo.toml -- --check
@@ -134,6 +141,10 @@ jobs:
       - name: Publish CAP-87 conformance classification
         if: always()
         env:
+          ENGINE_SCENARIOS: ${{ steps.engine-count.outputs.total }}
+          ENGINE_ML_DSA_44: ${{ steps.engine-count.outputs.ml_dsa_44 }}
+          ENGINE_ML_DSA_65: ${{ steps.engine-count.outputs.ml_dsa_65 }}
+          ENGINE_ML_DSA_87: ${{ steps.engine-count.outputs.ml_dsa_87 }}
           REQUESTED_ENGINE_REF: ${{ inputs['engine-ref'] || 'a25a2338dc417ea4c90c405d6bfe796ec2d6af0b' }}
           REQUESTED_FIXTURES_REF: ${{ inputs['fixtures-ref'] || '734eb11a279e204c327b6e1094e0fcf6bf9ddc76' }}
           ENGINE_SHA: ${{ steps.revisions.outputs.engine_sha }}
@@ -157,7 +168,7 @@ jobs:
             echo ""
             echo "| Evidence | Result |"
             echo "|---|---|"
-            echo "| Engine Soroban Env tests (24 scenarios) | ${ENGINE_TESTS} |"
+            echo "| Engine Soroban Env tests (${ENGINE_SCENARIOS} scenarios: ML-DSA-44 ${ENGINE_ML_DSA_44}, ML-DSA-65 ${ENGINE_ML_DSA_65}, ML-DSA-87 ${ENGINE_ML_DSA_87}) | ${ENGINE_TESTS} |"
             echo "| Engine formatting | ${ENGINE_FMT} |"
             echo "| Engine Clippy | ${ENGINE_CLIPPY} |"
             echo "| Fixtures verifier tests | ${FIXTURES_TESTS} |"
