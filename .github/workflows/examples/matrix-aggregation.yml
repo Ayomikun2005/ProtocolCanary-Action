@@ -153,35 +153,47 @@ jobs:
             if (!fs.existsSync(dir)) {
               return { target, status: "missing", note: "no artifact for this target" };
             }
+            // The structured JSON report is authoritative. A leg status text
+            // file is only a fallback when no JSON report was delivered.
+            const jsonFile = findFile(dir, /\.json$/);
+            if (jsonFile !== undefined) {
+              try {
+                const report = JSON.parse(fs.readFileSync(jsonFile, "utf8"));
+                if (
+                  typeof report !== "object" ||
+                  report === null ||
+                  Array.isArray(report) ||
+                  typeof report.status !== "string" ||
+                  report.status.trim() === "" ||
+                  !Array.isArray(report.results)
+                ) {
+                  return { target, status: "incomplete", note: "JSON report is missing required fields" };
+                }
+                const results = report.results;
+                const count = (state) =>
+                  results.filter((result) => result && result.status === state).length;
+                return {
+                  target,
+                  status: report.status.trim(),
+                  passed: count("pass"),
+                  warnings: count("warning"),
+                  failures: count("fail"),
+                  errors: count("error"),
+                  total: results.length,
+                };
+              } catch {
+                return { target, status: "invalid", note: "report could not be parsed" };
+              }
+            }
             const statusFile = findFile(dir, /^canary-status-.*\.txt$/);
             if (statusFile !== undefined) {
               const match = /^status=(.*)$/m.exec(fs.readFileSync(statusFile, "utf8"));
               const status = match && match[1] ? match[1].trim() : "";
               if (status !== "") {
-                return { target, status, note: "from leg status file" };
+                return { target, status, note: "from leg status file (no JSON report)" };
               }
             }
-            const jsonFile = findFile(dir, /\.json$/);
-            if (jsonFile === undefined) {
-              return { target, status: "missing", note: "artifact carries no report" };
-            }
-            try {
-              const report = JSON.parse(fs.readFileSync(jsonFile, "utf8"));
-              const results = Array.isArray(report.results) ? report.results : [];
-              const count = (state) =>
-                results.filter((result) => result && result.status === state).length;
-              return {
-                target,
-                status: String(report.status || "unknown"),
-                passed: count("pass"),
-                warnings: count("warning"),
-                failures: count("fail"),
-                errors: count("error"),
-                total: results.length,
-              };
-            } catch {
-              return { target, status: "invalid", note: "report could not be parsed" };
-            }
+            return { target, status: "incomplete", note: "artifact carries no usable report" };
           }
 
           const rows = targets.map(rowFromTarget);

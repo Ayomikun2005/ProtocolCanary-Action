@@ -96,3 +96,39 @@ describe("verifyReleaseTag helper (#406)", () => {
     expect(() => verifyReleaseTag("v1.0.0", tmpDir)).toThrowError(/CHANGELOG\.md not found/);
   });
 });
+
+describe("verify-release-tag CLI guard and package version validation (#907)", () => {
+  let tmpDir: string;
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "canary-release-tag-cli-"));
+  });
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  function setup(pkg: unknown, changelog = "# Changelog\n\n## [1.2.3]\n") {
+    fs.writeFileSync(path.join(tmpDir, "package.json"), JSON.stringify(pkg));
+    fs.writeFileSync(path.join(tmpDir, "CHANGELOG.md"), changelog);
+  }
+
+  it.each([undefined, null, "", "   ", 123, {}, []])("rejects invalid package version %j", (version) => {
+    setup({ name: "test-pkg", version });
+    expect(() => verifyReleaseTag("v1.2.3", tmpDir)).toThrow(/Invalid package\.json version/);
+  });
+
+  it("rejects non-object package.json", () => {
+    setup([]);
+    expect(() => verifyReleaseTag("v1.2.3", tmpDir)).toThrow(/Invalid package\.json/);
+  });
+
+  it("exports an exact CLI entrypoint check with fileURLToPath semantics", async () => {
+    // @ts-expect-error scripts/verify-release-tag.mjs is an ES module script without a separate .d.ts
+    const mod = await import("../../scripts/verify-release-tag.mjs");
+    const scriptPath = path.join(__dirname, "..", "..", "scripts", "verify-release-tag.mjs");
+    const scriptUrl = new URL(`file://${scriptPath}`).href;
+    expect(mod.isDirectCliExecution(scriptUrl, scriptPath)).toBe(true);
+    expect(mod.isDirectCliExecution(scriptUrl, path.join(path.dirname(scriptPath), "other", "verify-release-tag.mjs"))).toBe(false);
+    expect(mod.isDirectCliExecution(scriptUrl, undefined)).toBe(false);
+    expect(mod.isDirectCliExecution(scriptUrl, "")).toBe(false);
+  });
+});
