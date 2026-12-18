@@ -39,10 +39,26 @@ for submission, or broadcast transactions. Live RPC simulation remains
 separate and requires a verified deployed Protocol 30 test contract exposing
 the three ML-DSA verification methods.
 
+## Manual ref selection and current-main lane
+
+Automated pull-request and push runs always use the pinned commits above. A
+manual `workflow_dispatch` run may optionally set `engine-ref` and
+`fixtures-ref` to a branch, tag, or full commit SHA for investigation. Every
+successful run records the requested refs and the resolved full commit SHAs in
+the job summary and the uploaded `cap87-conformance-evidence` artifact.
+
+A separate scheduled and manually dispatchable workflow,
+[CAP-87 Current-Main Integration](../.github/workflows/cap87-current-main.yml),
+checks the current `main` branches of both upstream repositories together. It
+records both resolved SHAs, reports an incompatible Engine/Fixtures pair as a
+failure with diagnostics, and leaves the pinned baseline above unchanged. Both
+workflows remain local-only and read-only.
+
 ## Updating pinned sources
 
 When either upstream repository changes its CAP-87 harness or corpus, review
 the change and update the corresponding full commit SHA in
 `.github/workflows/cap87-conformance.yml`. Do not replace the pins with a
 moving branch name. Confirm the new source revision contains the expected
-test harness or verifier before updating the pin.
+test harness or verifier before updating the pin. Manual dispatch overrides
+do not change the pins used by pull-request and push runs.
