@@ -492,6 +492,42 @@ describe("receipt redaction boundary (#364)", () => {
     expect(receipt.engineVersion).toBe("unknown");
   });
 });
+describe("receipt path redaction hardening (#882)", () => {
+  const withEngineVersion = (value: string) =>
+    ({
+      ...report(),
+      toolVersion: value,
+    }) as CanaryReport;
+
+  it("redacts Windows paths containing spaces, forward-slash drive paths, and UNC paths", () => {
+    const cases = [
+      "C:\\Users\\John Doe\\project\\canary.exe",
+      "C:/Users/runner/work/repo/canary.exe",
+      "\\\\build-server\\share\\runner\\canary.exe",
+    ];
+    for (const value of cases) {
+      const receipt = buildReceipt(withEngineVersion(`cli ${value}`), TS);
+      expect(receipt.engineVersion).toBe("cli [REDACTED]");
+      expect(JSON.stringify(receipt)).not.toContain(value);
+    }
+  });
+
+  it("redacts POSIX paths containing spaces", () => {
+    const receipt = buildReceipt(withEngineVersion("cli /home/runner/my project/work/canary"), TS);
+    expect(receipt.engineVersion).toBe("cli [REDACTED]");
+  });
+
+  it("preserves surrounding diagnostic prose and punctuation", () => {
+    const colon = buildReceipt(withEngineVersion("failed at /home/runner/work/canary: exit 1"), TS);
+    expect(colon.engineVersion).toBe("failed at [REDACTED]: exit 1");
+
+    const period = buildReceipt(withEngineVersion("failed at C:\\Users\\runner\\canary.exe."), TS);
+    expect(period.engineVersion).toBe("failed at [REDACTED].");
+
+    const prose = buildReceipt(withEngineVersion("cannot run C:/runner/app/canary.exe (missing)"), TS);
+    expect(prose.engineVersion).toBe("cannot run [REDACTED] (missing)");
+  });
+});
 
 describe("serializeReceipt validation (#883)", () => {
   const valid = buildReceipt(report({ targetProtocol: 28, network: { name: "testnet", observedProtocol: 28 } }), TS);

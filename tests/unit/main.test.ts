@@ -1021,17 +1021,15 @@ describe("run", () => {
         project: { name: "mock-project", type: "soroban" },
         status: "pass",
         counts: { total: 4, passed: 4, failed: 0, warnings: 0, errors: 0 },
-        results: [
-          {
-            testId: "p28-xdr-1",
-            protocol: 28,
-            surface: "xdr",
-            status: "pass",
-            summary: "ok",
-            durationMs: 1,
-            fixtureId: "p28-xdr-1",
-          },
-        ],
+        results: [1, 2, 3, 4].map((index) => ({
+          testId: `p28-xdr-${index}`,
+          protocol: 28,
+          surface: "xdr",
+          status: "pass",
+          summary: "ok",
+          durationMs: 1,
+          fixtureId: `p28-xdr-${index}`,
+        })),
         git: { commit: "deadbeef", branch: "main", isDirty: false },
       };
       runCheckMock.mockResolvedValueOnce({ exitCode: 0, signal: null, stdout: JSON.stringify(rawJson), stderr: "" });
