@@ -528,7 +528,7 @@ describe.skipIf(process.platform === "win32")("Action end-to-end (via mock-canar
     expect(outputs.total).toBe("0");
     expect(outputs["coverage-state"]).toBe("none");
     expect(outputs["engine-version"]).toBe("0.1.0");
-    expect(outputs.report).toBeUndefined();
+    expect(outputs.report).toBe("");
   });
 
   it("many-failures: summary lists all 60 failures even though GitHub truncates annotations at 50", async () => {
