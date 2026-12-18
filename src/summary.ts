@@ -4,6 +4,7 @@ import { formatSafeDiagnosticTail } from "./log-block";
 import { SummaryPublishFailedError } from "./errors";
 import { countReplayed } from "./output";
 import { codeSpan, escapeInline, fencedBlock, maskRpcUrl, quoteForShell } from "./markdown";
+import { parseSafeHttpsUrl } from "./safe-url";
 import type { CanaryReport, CanarySkip, OverallStatus, Surface } from "./output";
 
 const SURFACE_HEADINGS: Readonly<Record<Surface, string>> = {
@@ -92,8 +93,16 @@ export interface ArtifactSummaryInfo {
   readonly name?: string | undefined;
 }
 
-export function buildArtifactUrl(artifactId: number): string {
-  const serverUrl = (process.env.GITHUB_SERVER_URL || "https://github.com").replace(/\/+$/, "");
+export function buildArtifactUrl(artifactId: number): string | undefined {
+  if (!Number.isInteger(artifactId) || artifactId <= 0) {
+    return undefined;
+  }
+  const rawServerUrl = (process.env.GITHUB_SERVER_URL || "https://github.com").replace(/\/+$/, "");
+  const parsedServer = parseSafeHttpsUrl(rawServerUrl);
+  if (parsedServer.url === undefined) {
+    return undefined;
+  }
+  const serverUrl = parsedServer.url.origin;
   const repo = process.env.GITHUB_REPOSITORY;
   const runId = process.env.GITHUB_RUN_ID;
   if (repo && runId) {
@@ -166,7 +175,7 @@ function provenanceLines(provenance: SummaryProvenance): string[] {
     provenance.packDigest !== undefined
       ? `| Fixture pack | \`sha256:${provenance.packDigest}\` |`
       : UNVERIFIED_PACK_ROW;
-  const engineRow = `| Engine version | ${provenance.engineVersion ?? "(unknown)"} |`;
+  const engineRow = `| Engine version | ${escapeInline(provenance.engineVersion ?? "(unknown)")} |`;
   return [
     "### Provenance & Trust",
     "",
@@ -189,6 +198,7 @@ interface SummarySection {
   readonly entries: readonly (readonly string[])[];
   readonly trailer: readonly string[];
   readonly noun: string;
+  readonly table: boolean;
 }
 
 function summarySections(report: CanaryReport): SummarySection[] {
@@ -210,12 +220,14 @@ function summarySections(report: CanaryReport): SummarySection[] {
       entries: notablyEntries(report, ["fail", "error"]),
       trailer: [""],
       noun: "failing checks",
+      table: false,
     },
     {
       heading: ["#### Warnings", ""],
       entries: notablyEntries(report, ["warning"]),
       trailer: [""],
       noun: "warnings",
+      table: false,
     },
     {
       heading: [
@@ -227,6 +239,7 @@ function summarySections(report: CanaryReport): SummarySection[] {
       entries: skippedRows.map((row) => [row]),
       trailer: ["", "</details>", ""],
       noun: "skipped fixtures",
+      table: true,
     },
   ];
 }
@@ -253,8 +266,11 @@ function summaryPreamble(
   }
   lines.push(`Canary version: ${escapeInline(report.toolVersion)}`);
   if (artifact?.id !== undefined) {
-    const name = artifact.name || "stellar-protocol-canary-report";
-    lines.push(`Report artifact: [${name}](${buildArtifactUrl(artifact.id)})`);
+    const artifactUrl = buildArtifactUrl(artifact.id);
+    if (artifactUrl !== undefined) {
+      const name = escapeInline(artifact.name || "stellar-protocol-canary-report");
+      lines.push(`Report artifact: [${name}](${artifactUrl})`);
+    }
   }
   lines.push("");
 
@@ -356,18 +372,19 @@ function renderTruncatedSummary(
     if (section.entries.length === 0 || first === undefined) {
       continue;
     }
+    const placement = (marker: string): string[] =>
+      section.table ? [...section.trailer, marker] : [marker, ...section.trailer];
     const worstCaseMarker = omittedMarker(section.entries.length, section.noun);
-    if (!fits([...section.heading, ...first, worstCaseMarker, ...section.trailer])) {
-      if (fits([...section.heading, worstCaseMarker, ...section.trailer])) {
+    if (!fits([...section.heading, ...first, ...placement(worstCaseMarker)])) {
+      if (fits([...section.heading, ...placement(worstCaseMarker)])) {
         push(section.heading);
-        push([worstCaseMarker]);
-        push(section.trailer);
+        push(placement(worstCaseMarker));
       }
       continue;
     }
 
     push(section.heading);
-    reserved = pushCost([worstCaseMarker, ...section.trailer]);
+    reserved = pushCost(placement(worstCaseMarker));
     let kept = 0;
     for (const entry of section.entries) {
       if (!fits(entry)) {
@@ -379,7 +396,14 @@ function renderTruncatedSummary(
     reserved = 0;
     const dropped = section.entries.length - kept;
     if (dropped > 0) {
-      push([omittedMarker(dropped, section.noun)]);
+      if (section.table) {
+        push(section.trailer);
+        push([omittedMarker(dropped, section.noun)]);
+      } else {
+        push([omittedMarker(dropped, section.noun)]);
+        push(section.trailer);
+      }
+      continue;
     }
     push(section.trailer);
   }
@@ -470,7 +494,7 @@ function buildCommandString(args: readonly string[]): string {
   return parts.join(" ");
 }
 
-const MAX_EMBEDDED_FENCE_LENGTH = 20;
+export const MAX_EMBEDDED_FENCE_LENGTH = 20;
 
 export function renderExecutionFailureMarkdown(
   reason: string,
@@ -478,9 +502,16 @@ export function renderExecutionFailureMarkdown(
   artifact?: ArtifactSummaryInfo,
 ): string {
   const trimmed = formatSafeDiagnosticTail(diagnostic).trim();
-  const longestRun = (trimmed.match(/`+/g) ?? []).reduce((max, run) => Math.max(max, run.length), 0);
-  const fenceLength = Math.max(3, longestRun + 1, MAX_EMBEDDED_FENCE_LENGTH);
-  const fence = "`".repeat(fenceLength);
+  const content = trimmed === "" ? "(no diagnostic output)" : trimmed;
+  // Choose the fence from the content's longest backtick run, so ordinary
+  // diagnostics use the minimum fence and adversarial runs still cannot
+  // close the block early. The raw diagnostic is checked too because
+  // sanitization escapes backticks; any run length is still bounded.
+  const longestRun = [diagnostic, content].reduce((max, text) => {
+    const runs = text.match(/`+/g) ?? [];
+    return runs.reduce((m, run) => Math.max(m, run.length), max);
+  }, 0);
+  const fence = "`".repeat(Math.max(3, longestRun + 1));
   const lines = [
     "## Stellar Protocol Canary",
     "",
@@ -493,10 +524,13 @@ export function renderExecutionFailureMarkdown(
     `Reason: ${formatSafeDiagnosticTail(reason)}`,
   ];
   if (artifact?.id !== undefined) {
-    const name = artifact.name || "stellar-protocol-canary-report";
-    lines.push("", `Report artifact: [${name}](${buildArtifactUrl(artifact.id)})`);
+    const artifactUrl = buildArtifactUrl(artifact.id);
+    if (artifactUrl !== undefined) {
+      const name = escapeInline(artifact.name || "stellar-protocol-canary-report");
+      lines.push("", `Report artifact: [${name}](${artifactUrl})`);
+    }
   }
-  lines.push("", fence + "text", trimmed === "" ? "(no diagnostic output)" : trimmed, fence);
+  lines.push("", `${fence}text`, content, fence);
   return lines.join("\n");
 }
 

@@ -139,6 +139,15 @@ describe("maskRpcUrl (#416)", () => {
   it("returns a non-URL value unchanged", () => {
     expect(maskRpcUrl("not a url")).toBe("not a url");
   });
+
+  it("returns schemeless values unchanged without accidental slicing (#901)", () => {
+    expect(maskRpcUrl("mailto:user@example.com?x=1")).toBe("mailto:user@example.com?x=1");
+    expect(maskRpcUrl("urn:example:secret#fragment")).toBe("urn:example:secret#fragment");
+  });
+
+  it("masks credentials and query values in an IPv6 authority while preserving safe parts (#901)", () => {
+    expect(maskRpcUrl("https://user:pass@[::1]:8443/rpc?k=v")).toBe("https://[REDACTED]@[::1]:8443/rpc[REDACTED]");
+  });
 });
 
 // #515: function-level contracts with exact expected strings, so a helper that

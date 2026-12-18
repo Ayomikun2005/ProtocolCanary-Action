@@ -475,7 +475,9 @@ describe("resolveVersion", () => {
     expect(calls[0]?.url).toBe("https://api.github.com/repos/StellarCanary/Protocol-Canary/tags?per_page=100");
     expect(calls.some(({ url }) => url === insecureNextPage)).toBe(false);
     expect(vi.mocked(core.debug)).toHaveBeenCalledWith(
-      expect.stringContaining(`refusing unsafe GitHub URL ${insecureNextPage}: URL must use HTTPS`),
+      expect.stringContaining(
+        "refusing unsafe GitHub URL http://api.github.com/repos/StellarCanary/Protocol-Canary/tags?[REDACTED]: URL must use HTTPS",
+      ),
     );
   });
 

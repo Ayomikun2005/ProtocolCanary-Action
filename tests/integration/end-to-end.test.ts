@@ -538,7 +538,7 @@ describe.skipIf(process.platform === "win32")("Action end-to-end (via mock-canar
     expect(outputs.total).toBe("0");
     expect(outputs["coverage-state"]).toBe("none");
     expect(outputs["engine-version"]).toBe("0.1.0");
-    expect(outputs.report).toBeUndefined();
+    expect(outputs.report).toBe("");
   });
 
   it("many-failures: summary lists all 60 failures even though GitHub truncates annotations at 50", async () => {
@@ -672,7 +672,7 @@ describe.skipIf(process.platform === "win32")("Action end-to-end (via mock-canar
     // No installation happened (no engine version) and no engine ran (no
     // report file) — both are set whenever the engine was reached.
     expect(outputs["engine-version"]).toBe("");
-    expect(outputs.report).toBeUndefined();
+    expect(outputs.report).toBe("");
 
     // The error also reaches the execution-failure annotation and summary.
     expect(errorMock).toHaveBeenCalledTimes(1);

@@ -6,6 +6,7 @@ import {
   matrixForEvent,
   MAX_MATRIX_CELLS,
   MAX_REFERENCE_LENGTH,
+  parseProtocol,
   parseReferenceList,
 } from "../../scripts/compat-matrix-inputs.mjs";
 
@@ -96,5 +97,29 @@ describe("compatibility matrix inputs", () => {
   it("rejects a matrix exceeding the GitHub Actions cell limit", () => {
     const refs = Array.from({ length: MAX_MATRIX_CELLS + 1 }, (_, index) => `ref-${index}`);
     expect(() => buildMatrix(refs, ["main"])).toThrow("limit is 256");
+  });
+});
+
+describe("protocol 30 compatibility matrix inputs (#784)", () => {
+  it("defaults schedule and empty dispatch protocol to 28", () => {
+    expect(matrixForEvent("schedule", "", "", "30").include.every((cell) => cell.protocol === 28)).toBe(true);
+    expect(matrixForEvent("workflow_dispatch", "v0.3.0", "protocol-28", "").include[0]?.protocol).toBe(28);
+  });
+
+  it("selects Protocol 30 explicitly and validates other protocol values", () => {
+    const matrix = matrixForEvent("workflow_dispatch", "v0.3.0", "protocol-30", "30");
+    expect(matrix.include).toHaveLength(1);
+    expect(matrix.include[0]).toMatchObject({ protocol: 30, pack_ref: "protocol-30" });
+    expect(parseProtocol("30")).toBe(30);
+    expect(() => parseProtocol("29")).toThrow(/not supported/);
+    expect(() => parseProtocol("abc")).toThrow(/Protocol/);
+  });
+
+  it("produces distinct cells for Protocol 28 and Protocol 30", () => {
+    const p28 = buildMatrix(["v0.3.0"], ["protocol-30"], 28).include[0]!;
+    const p30 = buildMatrix(["v0.3.0"], ["protocol-30"], 30).include[0]!;
+    expect(p28.protocol).toBe(28);
+    expect(p30.protocol).toBe(30);
+    expect(p28.cell_id).not.toBe(p30.cell_id);
   });
 });

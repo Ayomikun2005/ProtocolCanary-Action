@@ -8,6 +8,6 @@ Protocol Canary could not be executed.
 
 Reason: cargo install failed
 
-````````````````````text
+```text
 error: could not compile
-````````````````````
+```

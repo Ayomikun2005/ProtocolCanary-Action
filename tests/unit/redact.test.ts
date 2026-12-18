@@ -407,3 +407,32 @@ describe("overlapping environment secret values (#894)", () => {
     expect(output).toBe(`leaked ${REDACTED} and ${REDACTED}`);
   });
 });
+
+describe("overlapping environment secrets (#884)", () => {
+  const SHORT_NAME = "PROTOCOLCANARY_TEST_SECRET_SHORT";
+  const LONG_NAME = "PROTOCOLCANARY_TEST_SECRET_LONG";
+  afterEach(() => {
+    delete process.env[SHORT_NAME];
+    delete process.env[LONG_NAME];
+  });
+
+  it("redacts the longer secret fully when a shorter secret is its prefix", () => {
+    const longer = "prefix-secret-value-long";
+    process.env[SHORT_NAME] = "prefix-secret";
+    process.env[LONG_NAME] = longer;
+    const result = redactSecrets(`token=${longer} end`);
+    expect(result).not.toContain(longer);
+    expect(result).not.toContain("prefix-secret");
+    expect(result).not.toContain("value-long");
+    expect(result).toBe(`token=${REDACTED} end`);
+  });
+
+  it("handles duplicate and empty sensitive values safely", () => {
+    const secret = "duplicate-secret-value";
+    process.env[SHORT_NAME] = secret;
+    process.env[LONG_NAME] = secret;
+    expect(redactSecrets(`a=${secret} b=${secret}`)).toBe(`a=${REDACTED} b=${REDACTED}`);
+    process.env[SHORT_NAME] = "";
+    expect(redactSecrets("plain text")).toBe("plain text");
+  });
+});

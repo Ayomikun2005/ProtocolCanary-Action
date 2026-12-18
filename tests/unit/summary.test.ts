@@ -387,7 +387,7 @@ describe("renderSummaryMarkdown", () => {
       );
 
       expect(markdown).toContain(
-        "Report artifact: [stellar-protocol-canary-report](https://github.com/StellarCanary/ProtocolCanary-Action/actions/runs/123456/artifacts/9876)",
+        "Report artifact: [stellar\\-protocol\\-canary\\-report](https://github.com/StellarCanary/ProtocolCanary-Action/actions/runs/123456/artifacts/9876)",
       );
     } finally {
       if (originalRepo !== undefined) process.env.GITHUB_REPOSITORY = originalRepo;
@@ -773,7 +773,7 @@ describe("renderExecutionFailureMarkdown", () => {
         { id: 54321, name: "stellar-protocol-canary-report" },
       );
       expect(markdown).toContain(
-        "Report artifact: [stellar-protocol-canary-report](https://github.com/StellarCanary/ProtocolCanary-Action/actions/runs/123456/artifacts/54321)",
+        "Report artifact: [stellar\\-protocol\\-canary\\-report](https://github.com/StellarCanary/ProtocolCanary-Action/actions/runs/123456/artifacts/54321)",
       );
     } finally {
       if (originalRepo !== undefined) process.env.GITHUB_REPOSITORY = originalRepo;
@@ -906,7 +906,7 @@ describe("renderSummaryMarkdown — Provenance & Trust section (#373)", () => {
     expect(markdown).toContain("### Provenance & Trust");
     expect(markdown).toContain(`| Canary binary | \`sha256:${BINARY_SHA}\` |`);
     expect(markdown).toContain(`| Fixture pack | \`sha256:${PACK_DIGEST}\` |`);
-    expect(markdown).toContain("| Engine version | 0.1.0 |");
+    expect(markdown).toContain("| Engine version | 0\\.1\\.0 |");
   });
 
   it("states the D-07 trust boundary: digests prove integrity, not author authenticity", () => {
@@ -1017,5 +1017,67 @@ describe("renderSummaryMarkdown — reproduction command (#416)", () => {
 
   it("does not render the section for pre-#416 callers that pass no provenance", () => {
     expect(renderSummaryMarkdown(report({ status: "pass" }))).not.toContain("Reproduction command");
+  });
+});
+
+describe("summary hardening (#892)", () => {
+  it("escapes artifact name and engine version in rendered markdown", () => {
+    const markdown = renderSummaryMarkdown(report({ status: "pass" }), { engineVersion: "1.0|0 <script>" }, {
+      id: 42,
+      name: "report|name](https://evil.example)",
+    });
+    expect(markdown).not.toContain("<script>");
+    expect(markdown).not.toContain("[report|name](https://evil.example)");
+    expect(markdown).toContain("\\|");
+    expect(markdown).toContain("\\<script\\>");
+  });
+
+  it("does not build an artifact link when GITHUB_SERVER_URL is unsafe", () => {
+    const original = process.env.GITHUB_SERVER_URL;
+    try {
+      process.env.GITHUB_SERVER_URL = "javascript:alert(1)";
+      const markdown = renderSummaryMarkdown(report({ status: "pass" }), undefined, {
+        id: 42,
+        name: "report",
+      });
+      expect(markdown).not.toContain("Report artifact:");
+    } finally {
+      if (original !== undefined) process.env.GITHUB_SERVER_URL = original;
+      else delete process.env.GITHUB_SERVER_URL;
+    }
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    "does not build an artifact link for invalid artifact id %s",
+    (id) => {
+      const markdown = renderSummaryMarkdown(report({ status: "pass" }), undefined, { id, name: "report" });
+      expect(markdown).not.toContain("Report artifact:");
+    },
+  );
+
+  it("escapes artifact name and validates artifact links in execution failure summaries", () => {
+    const output = renderExecutionFailureMarkdown("failed", "diag", {
+      id: 7,
+      name: "evil](https://attacker.example)",
+    });
+    expect(output).toContain("Report artifact:");
+    expect(output).not.toContain("[evil](https://attacker.example)");
+    const noLink = renderExecutionFailureMarkdown("failed", "diag", { id: -5, name: "report" });
+    expect(noLink).not.toContain("Report artifact:");
+  });
+
+  it("places the omitted-content marker after the table trailer when a table section is truncated", () => {
+    const skipped = Array.from({ length: 12_000 }, (_, i) => ({
+      fixtureId: `fixture-${String(i)}-${'x'.repeat(40)}`,
+      surface: "xdr" as const,
+      reason: "SURFACE_DISABLED",
+      code: "SURFACE_DISABLED",
+    }));
+    const markdown = renderSummaryMarkdown(report({ status: "pass", skipped }));
+    expect(Buffer.byteLength(markdown, "utf8")).toBeLessThan(SUMMARY_BYTE_LIMIT);
+    const trailerIndex = markdown.lastIndexOf("</details>");
+    expect(trailerIndex).toBeGreaterThan(-1);
+    const markerIndex = markdown.indexOf("more skipped fixtures omitted");
+    expect(markerIndex).toBeGreaterThan(trailerIndex);
   });
 });

@@ -86,12 +86,15 @@ describe("sanitizeLogText", () => {
     expect(sanitizeLogText(unterminated)).toBe("");
   });
 
-  it("removes control characters and carriage returns while preserving newlines and tabs", () => {
+  it("normalizes carriage returns and removes other control characters while preserving newlines and tabs", () => {
     const raw = "Line 1\r\n\tTabbed\x00with\x07bell\x1Funit\nLine 2\r\n";
     const sanitized = sanitizeLogText(raw);
     expect(sanitized).toBe("Line 1\n\tTabbedwithbellunit\nLine 2\n");
     expect(sanitized).not.toContain("\r");
     expect(sanitized).not.toContain("\x00");
+    expect(sanitizeLogText("progress 10%\rprogress 20%\rprogress 100%")).toBe(
+      "progress 10%\nprogress 20%\nprogress 100%",
+    );
   });
 
   it("neutralises workflow commands by rewriting :: to \\:\\:", () => {
@@ -343,11 +346,12 @@ describe("truncateLogTail exact boundaries (#513)", () => {
       expect(result.text).toBe(`${TRUNCATION_NOTICE}${"a".repeat(24)}${"b".repeat(41)}`);
     });
 
-    it("keeps nothing but the notice-sized budget when maxBytes is smaller than the notice", () => {
+    it("returns empty text when maxBytes is smaller than the notice so the byte budget is respected", () => {
       const result = truncateLogTail("a".repeat(500), 1000, 10);
 
       expect(result.truncated).toBe(true);
-      expect(result.text).toBe(TRUNCATION_NOTICE);
+      expect(result.text).toBe("");
+      expect(Buffer.byteLength(result.text, "utf8")).toBeLessThanOrEqual(10);
     });
   });
 
@@ -491,29 +495,41 @@ describe("log tail defaults (#513)", () => {
     });
   });
 });
-describe("truncateLogTail degenerate limits (#894)", () => {
-  it("returns only the truncation notice when maxLines is zero for non-empty input", () => {
-    const result = truncateLogTail("line 1\nline 2", 0, 10_000);
-    expect(result.truncated).toBe(true);
-    expect(result.text).toBe(TRUNCATION_NOTICE);
-  });
-
-  it("returns empty text when maxLines is zero for empty input", () => {
-    expect(truncateLogTail("", 0, 10_000)).toEqual({ text: "", truncated: false });
-  });
-
-  it("handles a byte budget smaller than the truncation notice safely", () => {
-    const noticeBytes = Buffer.byteLength(TRUNCATION_NOTICE, "utf8");
-    for (const maxBytes of [0, 1, noticeBytes - 1]) {
-      const result = truncateLogTail("x".repeat(200), 10, maxBytes);
+describe("truncateLogTail boundary limits (#871)", () => {
+  it("returns only the notice for non-positive maxLines", () => {
+    for (const maxLines of [0, -1]) {
+      const result = truncateLogTail("line 1\nline 2", maxLines, 10_000);
       expect(result.truncated).toBe(true);
       expect(result.text).toBe(TRUNCATION_NOTICE);
     }
   });
 
-  it("respects a negative line limit without throwing", () => {
-    const result = truncateLogTail("line 1\nline 2", -1, 10_000);
-    expect(result.truncated).toBe(true);
-    expect(result.text).toBe(TRUNCATION_NOTICE);
+  it("returns empty for empty input with maxLines zero", () => {
+    expect(truncateLogTail("", 0, 10_000)).toEqual({ text: "", truncated: false });
+  });
+
+  it("respects byte budgets smaller than the truncation notice", () => {
+    const noticeBytes = Buffer.byteLength(TRUNCATION_NOTICE, "utf8");
+    for (const maxBytes of [0, 1, noticeBytes - 1]) {
+      const result = truncateLogTail("x".repeat(500), 1000, maxBytes);
+      expect(result.truncated).toBe(true);
+      expect(Buffer.byteLength(result.text, "utf8")).toBeLessThanOrEqual(maxBytes);
+    }
+  });
+});
+
+describe("sanitizeLogText line boundaries (#872)", () => {
+  it("normalizes CRLF and standalone CR to LF", () => {
+    expect(sanitizeLogText("a\r\nb\rc\nd")).toBe("a\nb\nc\nd");
+  });
+
+  it("bounds an unterminated OSC sequence to the current line", () => {
+    const sanitized = sanitizeLogText("start \x1B]8;;https://example.com/open\nnext line kept");
+    expect(sanitized).toContain("next line kept");
+    expect(sanitized).not.toContain("\x1B");
+  });
+
+  it("keeps terminated OSC sequences stripped while preserving later lines", () => {
+    expect(sanitizeLogText("a \x1B]0;title\x07b\nc")).toBe("a b\nc");
   });
 });

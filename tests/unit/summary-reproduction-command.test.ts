@@ -156,6 +156,43 @@ describe("renderReproductionCommand (issue #737)", () => {
     expect(output).toMatch(/```/);
   });
 
+  it("redacts --network-passphrase in space-separated form", () => {
+    const output = renderReproductionCommand([
+      "check",
+      "--network-passphrase",
+      "Test SDF Network ; September 2015",
+    ]);
+    expect(output).toContain("--network-passphrase");
+    expect(output).toContain("[REDACTED]");
+    expect(output).not.toContain("Test SDF Network");
+    expect(output).not.toContain("September 2015");
+  });
+
+  it("redacts --network-passphrase in equals form", () => {
+    const output = renderReproductionCommand([
+      "check",
+      "--network-passphrase=Public Global Stellar Network ; September 2015",
+    ]);
+    expect(output).toContain("--network-passphrase=[REDACTED]");
+    expect(output).not.toContain("Public Global Stellar Network");
+    expect(output).not.toContain("September 2015");
+  });
+
+  it("keeps non-sensitive arguments around a redacted passphrase", () => {
+    const output = renderReproductionCommand([
+      "check",
+      "--network",
+      "testnet",
+      "--network-passphrase",
+      "secret-value",
+      "--protocol",
+      "28",
+    ]);
+    expect(output).toContain("--network testnet");
+    expect(output).toContain("--protocol 28");
+    expect(output).not.toContain("secret-value");
+  });
+
   it("produces a command starting with stellar-canary followed by all args", () => {
     const args = ["check", "--format", "json", "--network", "testnet"];
     const output = renderReproductionCommand(args);
@@ -254,7 +291,7 @@ describe("renderExecutionFailureMarkdown (issue #737)", () => {
       id: 42,
       name: "canary-report",
     });
-    expect(output).toContain("canary-report");
+    expect(output).toContain("canary\\-report");
     expect(output).toContain("42");
     expect(output).toContain("Report artifact:");
   });
@@ -264,16 +301,28 @@ describe("renderExecutionFailureMarkdown (issue #737)", () => {
     expect(output).not.toContain("Report artifact:");
   });
 
-  it("uses at least MAX_EMBEDDED_FENCE_LENGTH (20) backticks for the diagnostic fence", () => {
-    // renderExecutionFailureMarkdown always uses a fence of at least 20 backticks
-    // (MAX_EMBEDDED_FENCE_LENGTH), regardless of diagnostic content.
+  it("chooses the diagnostic fence length from the content, with a minimum of three backticks", () => {
     const diagnostic = "error: some diagnostic text";
     const output = renderExecutionFailureMarkdown("failure", diagnostic);
-    // A 3-backtick fence line should not appear — the minimum is 20
-    expect(output).not.toMatch(/^```text$/m);
-    // A 20-backtick fence line should appear
-    expect(output).toMatch(/^`{20}text$/m);
+    // Ordinary content uses the minimum valid Markdown fence.
+    expect(output).toMatch(/^```text$/m);
+    expect(output).not.toMatch(/^`{20}text$/m);
     expect(output).toContain(diagnostic);
+  });
+
+  it("uses a fence longer than the longest backtick run in the diagnostic", () => {
+    const diagnostic = "before ```````` after";
+    const output = renderExecutionFailureMarkdown("failure", diagnostic);
+    expect(output).toMatch(/^`{9}text$/m);
+    expect(output).toContain("before");
+    expect(output).toContain("after");
+  });
+
+  it("chooses a fence longer than the maximum embedded fence length when content needs it", () => {
+    const diagnostic = "x".repeat(2) + "`".repeat(25);
+    const output = renderExecutionFailureMarkdown("failure", diagnostic);
+    expect(output).toMatch(/^`{26}text$/m);
+    expect(output).toContain("xx");
   });
 
   it("does not contain TRUNCATION_NOTICE", () => {

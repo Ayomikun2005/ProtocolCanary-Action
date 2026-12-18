@@ -62,6 +62,24 @@ function retryAfterMs(value: string | string[] | undefined): number | undefined 
   return Number.isNaN(date) ? undefined : Math.max(0, date - Date.now());
 }
 
+function usableBearerToken(token: string | undefined): token is string {
+  return (
+    token !== undefined &&
+    token.trim() !== "" &&
+    !/[\u0000-\u001f\u007f-\u009f]/.test(token)
+  );
+}
+
+function redactUrlForMessage(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    const suffix = `${parsed.search !== "" ? "?[REDACTED]" : ""}${parsed.hash !== "" ? "#[REDACTED]" : ""}`;
+    return `${parsed.origin}${parsed.pathname}${suffix}`;
+  } catch {
+    return "[redacted URL]";
+  }
+}
+
 function requestOnce(
   url: string,
   token: string | undefined,
@@ -69,6 +87,7 @@ function requestOnce(
   maxResponseBytes: number,
   deadline: number,
 ): Promise<{ body: string; headers: IncomingHttpHeaders }> {
+  const safeUrl = redactUrlForMessage(url);
   return new Promise((resolve, reject) => {
     let settled = false;
     let hardTimer: ReturnType<typeof setTimeout> | undefined;
@@ -94,7 +113,7 @@ function requestOnce(
 
     const parsed = parseSafeHttpsUrl(url);
     if (parsed.url === undefined) {
-      settleReject(new GitHubRequestError(`refusing unsafe GitHub URL ${url}: ${parsed.reason}`, "http"));
+      settleReject(new GitHubRequestError(`refusing unsafe GitHub URL ${safeUrl}: ${parsed.reason}`, "http"));
       return;
     }
 
@@ -102,11 +121,13 @@ function requestOnce(
       "User-Agent": "ProtocolCanary-Action",
       Accept: "application/vnd.github+json",
     };
-    if (token !== undefined && isExactGithubApiUrl(url)) {
+    if (usableBearerToken(token) && isExactGithubApiUrl(url)) {
       headers.Authorization = `Bearer ${token}`;
     }
 
-    const request = https.get(url, { headers, timeout: timeoutMs }, (response) => {
+    let request: ReturnType<typeof https.get>;
+    try {
+      request = https.get(url, { headers, timeout: timeoutMs }, (response) => {
       if (response.statusCode !== 200) {
         response.resume();
         const status = response.statusCode;
@@ -122,7 +143,7 @@ function requestOnce(
           : status !== undefined && status >= 500
             ? "server"
             : "http";
-        settleReject(new GitHubRequestError(`GitHub returned status ${String(status)} for ${url}`, kind, status, resetAt, retryAfter));
+        settleReject(new GitHubRequestError(`GitHub returned status ${String(status)} for ${safeUrl}`, kind, status, resetAt, retryAfter));
         return;
       }
 
@@ -141,25 +162,34 @@ function requestOnce(
                 ),
           );
         });
-    });
+      });
+    } catch (error) {
+      settleReject(
+        new GitHubRequestError(
+          `network error fetching ${url}: ${error instanceof Error ? error.message : String(error)}`,
+          "network",
+        ),
+      );
+      return;
+    }
 
     request.on("timeout", () => {
-      request?.destroy(new GitHubRequestError(`timed out fetching ${url}`, "timeout"));
+      request?.destroy(new GitHubRequestError(`timed out fetching ${safeUrl}`, "timeout"));
     });
     request.on("error", (error: Error) => {
       settleReject(
         error instanceof GitHubRequestError
           ? error
-          : new GitHubRequestError(`network error fetching ${url}: ${error.message}`, "network"),
+          : new GitHubRequestError(`network error fetching ${safeUrl}: ${error.message}`, "network"),
       );
     });
 
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
-      request.destroy(new GitHubRequestError(`timed out fetching ${url}`, "timeout"));
+      request.destroy(new GitHubRequestError(`timed out fetching ${safeUrl}`, "timeout"));
     } else {
       hardTimer = setTimeout(() => {
-        request?.destroy(new GitHubRequestError(`timed out fetching ${url}`, "timeout"));
+        request?.destroy(new GitHubRequestError(`timed out fetching ${safeUrl}`, "timeout"));
       }, remaining);
     }
   });
@@ -193,7 +223,7 @@ export async function githubFetch(
     } catch (error) {
       lastError = error instanceof GitHubRequestError
         ? error
-        : new GitHubRequestError(`network error fetching ${url}: ${String(error)}`, "network");
+        : new GitHubRequestError(`network error fetching ${redactUrlForMessage(url)}: ${String(error)}`, "network");
       if (attempt >= MAX_ATTEMPTS) {
         break;
       }

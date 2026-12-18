@@ -653,3 +653,85 @@ describe("parseReport hostile and optional shapes (#894)", () => {
     expect(() => parseReport(JSON.stringify(bad))).toThrow(/disagrees with results\/skipped/);
   });
 });
+
+describe("report validation hardening (#879, #880, #881)", () => {
+  interface MutableReport {
+    counts: { total: number; passed: number; failed: number; warnings: number; errors: number; skipped?: number };
+    results: Array<{ protocol: number; durationMs: number } & Record<string, unknown>>;
+    network?: { name: string; error?: unknown };
+    skipped?: unknown[];
+  }
+  const base = (): MutableReport => JSON.parse(VALID_REPORT) as MutableReport;
+
+  it("validates count consistency even when counts.skipped is omitted (#879)", () => {
+    const inconsistent = base();
+    delete inconsistent.counts.skipped;
+    inconsistent.counts.total = 5;
+    expect(() => parseReport(JSON.stringify(inconsistent))).toThrow(/disagrees with results\/skipped/);
+
+    const passMismatch = base();
+    delete passMismatch.counts.skipped;
+    passMismatch.counts.passed = 0;
+    expect(() => parseReport(JSON.stringify(passMismatch))).toThrow(/disagrees with results\/skipped/);
+  });
+
+  it("accepts a consistent report with counts.skipped omitted (#879)", () => {
+    const consistent = base();
+    delete consistent.counts.skipped;
+    const parsed = parseReport(JSON.stringify(consistent));
+    expect(parsed.counts).toEqual({ total: 1, passed: 1, failed: 0, warnings: 0, errors: 0, skipped: 0 });
+
+    const withSkip = base();
+    delete withSkip.counts.skipped;
+    withSkip.skipped = [{ fixtureId: "s1", surface: "xdr", reason: "disabled" }];
+    const parsedWithSkip = parseReport(JSON.stringify(withSkip));
+    expect(parsedWithSkip.counts.skipped).toBe(1);
+  });
+
+  it("preserves a valid network.error through parseReport (#880)", () => {
+    const input = base();
+    input.network = { name: "testnet", error: "RPC timeout after 3 attempts" };
+    const parsed = parseReport(JSON.stringify(input));
+    expect(parsed.network?.error).toBe("RPC timeout after 3 attempts");
+  });
+
+  it("keeps network without error valid and rejects a non-string error (#880)", () => {
+    const noError = base();
+    noError.network = { name: "testnet" };
+    expect(parseReport(JSON.stringify(noError)).network?.error).toBeUndefined();
+
+    const bad = base();
+    bad.network = { name: "testnet", error: 42 };
+    expect(() => parseReport(JSON.stringify(bad))).toThrow(/network\.error/);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    "rejects invalid result protocol %s (#881)",
+    (protocol) => {
+      const input = base();
+      input.results[0]!.protocol = protocol;
+      expect(() => parseReport(JSON.stringify(input))).toThrow(/protocol/);
+    },
+  );
+
+  it.each([1, 28])("accepts valid result protocol %s (#881)", (protocol) => {
+    const input = base();
+    input.results[0]!.protocol = protocol;
+    expect(parseReport(JSON.stringify(input)).results[0]?.protocol).toBe(protocol);
+  });
+
+  it.each([-1, -0.01, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+    "rejects invalid result durationMs %s (#881)",
+    (durationMs) => {
+      const input = base();
+      input.results[0]!.durationMs = durationMs;
+      expect(() => parseReport(JSON.stringify(input))).toThrow(/durationMs/);
+    },
+  );
+
+  it.each([0, 0.5, 1000])("accepts valid result durationMs %s (#881)", (durationMs) => {
+    const input = base();
+    input.results[0]!.durationMs = durationMs;
+    expect(parseReport(JSON.stringify(input)).results[0]?.durationMs).toBe(durationMs);
+  });
+});

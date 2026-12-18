@@ -33,6 +33,7 @@ const {
   endGroupMock,
   uploadReceiptMock,
   uploadReportMock,
+  uploadDiagnosticsMock,
   renderJUnitReportMock,
   receiptWriteFailure,
 } = vi.hoisted(() => ({
@@ -53,6 +54,7 @@ const {
   endGroupMock: vi.fn(),
   uploadReceiptMock: vi.fn(),
   uploadReportMock: vi.fn(),
+  uploadDiagnosticsMock: vi.fn(),
   renderJUnitReportMock: vi.fn(),
   receiptWriteFailure: { enabled: false },
 }));
@@ -140,7 +142,7 @@ vi.mock("../../src/summary", async (importOriginal) => {
 // *naming* itself is covered by tests/unit/artifact.test.ts.
 vi.mock("../../src/artifact", async (importOriginal) => {
   const actual = await importOriginal<typeof artifactModule>();
-  return { ...actual, uploadReceipt: uploadReceiptMock, uploadReport: uploadReportMock };
+  return { ...actual, uploadReceipt: uploadReceiptMock, uploadReport: uploadReportMock, uploadDiagnostics: uploadDiagnosticsMock };
 });
 
 import { run } from "../../src/main";
@@ -237,6 +239,11 @@ describe("run", () => {
       uploaded: true,
       name: "stellar-protocol-canary-report",
       id: 100,
+    });
+    uploadDiagnosticsMock.mockReset().mockResolvedValue({
+      uploaded: true,
+      name: "stellar-canary-diagnostics-123",
+      id: 101,
     });
     delete process.env.GITHUB_ACTION;
 
@@ -420,7 +427,7 @@ describe("run", () => {
     expect(setOutputMock).toHaveBeenCalledWith("passed", "0");
     expect(setOutputMock).toHaveBeenCalledWith("failures", "0");
     // No report was produced, so no "report" output is set.
-    expect(setOutputMock).not.toHaveBeenCalledWith("report", expect.anything());
+    expect(setOutputMock).toHaveBeenCalledWith("report", "");
     // #333: coverage-state is still set, and explicitly to `none` — a run that
     // produced no report cannot claim to have executed any fixture.
     expect(setOutputMock).toHaveBeenCalledWith("coverage-state", "none");
@@ -752,7 +759,7 @@ describe("run", () => {
 
     await run();
 
-    expect(setOutputMock).not.toHaveBeenCalledWith("receipt-path", expect.anything());
+    expect(setOutputMock).toHaveBeenCalledWith("receipt-path", "");
     expect(uploadReceiptMock).not.toHaveBeenCalled();
   });
   // #415: artifact retention input and artifact outputs
@@ -1014,17 +1021,15 @@ describe("run", () => {
         project: { name: "mock-project", type: "soroban" },
         status: "pass",
         counts: { total: 4, passed: 4, failed: 0, warnings: 0, errors: 0 },
-        results: [
-          {
-            testId: "p28-xdr-1",
-            protocol: 28,
-            surface: "xdr",
-            status: "pass",
-            summary: "ok",
-            durationMs: 1,
-            fixtureId: "p28-xdr-1",
-          },
-        ],
+        results: [1, 2, 3, 4].map((index) => ({
+          testId: `p28-xdr-${index}`,
+          protocol: 28,
+          surface: "xdr",
+          status: "pass",
+          summary: "ok",
+          durationMs: 1,
+          fixtureId: `p28-xdr-${index}`,
+        })),
         git: { commit: "deadbeef", branch: "main", isDirty: false },
       };
       runCheckMock.mockResolvedValueOnce({ exitCode: 0, signal: null, stdout: JSON.stringify(rawJson), stderr: "" });
@@ -1099,7 +1104,7 @@ describe("run", () => {
       expect(writeSummaryMock).toHaveBeenCalledWith("## Stellar Protocol Canary (execution failure)");
       expect(setOutputMock).toHaveBeenCalledWith("status", "execution-failed");
       expect(setOutputMock).toHaveBeenCalledWith("engine-version", "");
-      expect(setOutputMock).not.toHaveBeenCalledWith("report", expect.anything());
+      expect(setOutputMock).toHaveBeenCalledWith("report", "");
     });
 
     it("allow-empty: true warns about the missing directory and proceeds to resolution and installation", async () => {
@@ -1442,8 +1447,11 @@ describe("run", () => {
         expect.stringContaining("targets protocol 27"),
         expect.objectContaining({ title: "Stellar Protocol Canary" }),
       );
-      // No regression claim is made and no compatibility outputs are published.
-      expect(setOutputMock).not.toHaveBeenCalledWith("status", expect.anything());
+      // No regression claim is made; failure outputs are explicitly cleared.
+      expect(setOutputMock).toHaveBeenCalledWith("status", "execution-failed");
+      expect(setOutputMock).toHaveBeenCalledWith("coverage-state", "none");
+      expect(setOutputMock).toHaveBeenCalledWith("passed", "0");
+      expect(setOutputMock).toHaveBeenCalledWith("report", "");
     });
 
     it("validates a matching baseline without claiming a regression verdict", async () => {
@@ -1535,5 +1543,170 @@ describe("run", () => {
     expect(setOutputMock).not.toHaveBeenCalledWith("junit-report-path", expect.anything());
     expect(setOutputMock).toHaveBeenCalledWith("status", "pass");
     expect(setFailedMock).not.toHaveBeenCalled();
+  });
+
+  describe("#791: every early execution-failure path sets the no-report outputs", () => {
+    function expectFailureOutputs(): void {
+      expect(setOutputMock).toHaveBeenCalledWith("status", "execution-failed");
+      expect(setOutputMock).toHaveBeenCalledWith("coverage-state", "none");
+      for (const key of ["passed", "warnings", "failures", "errors", "total", "skipped", "replayed-count"]) {
+        expect(setOutputMock).toHaveBeenCalledWith(key, "0");
+      }
+      for (const key of ["report", "receipt-path", "junit-report-path", "artifact-name", "artifact-id", "pack-protocol", "pack-version", "pack-digest", "observed-protocol"]) {
+        expect(setOutputMock).toHaveBeenCalledWith(key, "");
+      }
+    }
+
+    it("sets failure outputs when input parsing fails before ActionInputs exists", async () => {
+      getInputsMock.mockImplementationOnce(() => {
+        throw new Error("Invalid input timeout-minutes");
+      });
+
+      await run();
+
+      expect(setFailedMock).toHaveBeenCalledTimes(1);
+      expectFailureOutputs();
+      expect(setOutputMock).toHaveBeenCalledWith("engine-version", "");
+      expect(resolveVersionMock).not.toHaveBeenCalled();
+    });
+
+    it("sets failure outputs when baseline-report validation fails", async () => {
+      getInputsMock.mockReturnValue({ ...INPUTS, baselineReport: path.join(runnerTemp, "missing-baseline.json") });
+
+      await run();
+
+      expect(setFailedMock).toHaveBeenCalledWith(expect.stringContaining("baseline"));
+      expectFailureOutputs();
+      expect(resolveVersionMock).not.toHaveBeenCalled();
+    });
+
+    it("normalizes resolveVersion rejection and sets failure outputs", async () => {
+      resolveVersionMock.mockRejectedValueOnce(new Error("version lookup failed"));
+
+      await run();
+
+      expect(setFailedMock).toHaveBeenCalledWith(expect.stringContaining("version lookup failed"));
+      expectFailureOutputs();
+      expect(ensureCanaryInstalledMock).not.toHaveBeenCalled();
+    });
+
+    it("sets failure outputs when the fixture/surface/cache gate rejects", async () => {
+      getInputsMock.mockReturnValue({ ...INPUTS, surface: "rpc", cacheDir: "cache" });
+
+      await run();
+
+      expect(setFailedMock).toHaveBeenCalledWith(expect.stringContaining("cache-dir"));
+      expectFailureOutputs();
+      expect(ensureCanaryInstalledMock).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("opt-in diagnostics bundle (#789)", () => {
+  it("does not produce diagnostics when disabled on execution failure", async () => {
+    runCheckMock.mockRejectedValueOnce(new TimeoutError("timed out", "", "secret stderr"));
+    getInputsMock.mockReturnValue({ ...INPUTS, diagnostics: false });
+
+    await run();
+
+    expect(uploadDiagnosticsMock).not.toHaveBeenCalled();
+    expect(setOutputMock).not.toHaveBeenCalledWith("diagnostics-path", expect.anything());
+  });
+
+  it("produces a redacted diagnostics bundle for an eligible failure when enabled", async () => {
+    const secret = "ghp_" + "a".repeat(36);
+    process.env.DIAGNOSTICS_TEST_SECRET = "env-secret-value-never-in-bundle";
+    delete process.env.DIAGNOSTICS_TEST_SECRET;
+    runCheckMock.mockRejectedValueOnce(new TimeoutError("install secret " + secret, "", `stderr ${secret}`));
+    getInputsMock.mockReturnValue({ ...INPUTS, diagnostics: true, reportRetentionDays: 7 });
+
+    await run();
+
+    expect(uploadDiagnosticsMock).toHaveBeenCalledTimes(1);
+    const [diagnosticsPath, retention] = uploadDiagnosticsMock.mock.calls[0]!;
+    expect(String(diagnosticsPath)).toContain("stellar-canary-diagnostics-");
+    expect(retention).toBe(7);
+    const raw = fs.readFileSync(String(diagnosticsPath), "utf8");
+    const bundle = JSON.parse(raw) as Record<string, unknown>;
+    expect(bundle.kind).toBe("stellar-canary-diagnostics");
+    expect(raw).not.toContain(secret);
+    expect(raw).not.toContain("env-secret-value-never-in-bundle");
+    expect(raw).not.toContain("process.env");
+    expect(raw).not.toContain("GITHUB_TOKEN");
+    expect(raw).toContain("[REDACTED]");
+    expect(setFailedMock).toHaveBeenCalled();
+    expect(setOutputMock).toHaveBeenCalledWith("diagnostics-artifact-name", "stellar-canary-diagnostics-123");
+    fs.rmSync(String(diagnosticsPath), { force: true });
+  });
+
+  it("keeps the original execution failure when diagnostics upload fails", async () => {
+    runCheckMock.mockRejectedValueOnce(new TimeoutError("original failure", "", "stderr detail"));
+    getInputsMock.mockReturnValue({ ...INPUTS, diagnostics: true });
+    uploadDiagnosticsMock.mockResolvedValueOnce({ uploaded: false, reason: "artifact service down" });
+
+    await run();
+
+    expect(setFailedMock.mock.calls.map((call) => String(call[0])).join("\n")).toContain("original failure");
+    expect(warningMock.mock.calls.map((call) => String(call[0])).join("\n")).toContain("artifact service down");
+    const diagnosticsPath = setOutputMock.mock.calls.find((call) => call[0] === "diagnostics-path")?.[1];
+    if (diagnosticsPath) fs.rmSync(String(diagnosticsPath), { force: true });
+  });
+
+  it("keeps the original execution failure when creating diagnostics throws", async () => {
+    runCheckMock.mockRejectedValueOnce(new TimeoutError("original failure", "", "stderr detail"));
+    getInputsMock.mockReturnValue({ ...INPUTS, diagnostics: true });
+    uploadDiagnosticsMock.mockRejectedValueOnce(new Error("unexpected upload crash"));
+
+    await expect(run()).resolves.toBeUndefined();
+    expect(setFailedMock.mock.calls.map((call) => String(call[0])).join("\n")).toContain("original failure");
+    const diagnosticsPath = setOutputMock.mock.calls.find((call) => call[0] === "diagnostics-path")?.[1];
+    if (diagnosticsPath) fs.rmSync(String(diagnosticsPath), { force: true });
+  });
+});
+
+describe("fixtures-dir relative to working-directory (#790)", () => {
+  let root: string;
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "canary-working-dir-"));
+    fs.mkdirSync(path.join(root, "project", "fixtures"), { recursive: true });
+  });
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("validates relative fixtures against working-directory and passes the same path to the engine", async () => {
+    const workingDirectory = path.join(root, "project");
+    const expected = path.join(workingDirectory, "fixtures");
+    getInputsMock.mockReturnValue({
+      ...INPUTS,
+      workingDirectory,
+      fixturesDir: "fixtures",
+    });
+    runCheckMock.mockResolvedValueOnce({ exitCode: 0, signal: null, stdout: JSON.stringify(PASS_REPORT), stderr: "" });
+
+    await run();
+
+    expect(setFailedMock).not.toHaveBeenCalled();
+    const args = runCheckMock.mock.calls[0]?.[1] as string[];
+    expect(args).toContain("--project-root");
+    expect(args).toContain(workingDirectory);
+    expect(args[args.indexOf("--fixtures-dir") + 1]).toBe(expected);
+  });
+
+  it("preserves an absolute fixtures-dir even when working-directory is set", async () => {
+    const workingDirectory = path.join(root, "project");
+    const absoluteFixtures = path.join(root, "project", "fixtures");
+    getInputsMock.mockReturnValue({
+      ...INPUTS,
+      workingDirectory,
+      fixturesDir: absoluteFixtures,
+    });
+    runCheckMock.mockResolvedValueOnce({ exitCode: 0, signal: null, stdout: JSON.stringify(PASS_REPORT), stderr: "" });
+
+    await run();
+
+    expect(setFailedMock).not.toHaveBeenCalled();
+    const args = runCheckMock.mock.calls[0]?.[1] as string[];
+    expect(args[args.indexOf("--fixtures-dir") + 1]).toBe(absoluteFixtures);
   });
 });

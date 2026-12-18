@@ -144,7 +144,8 @@ export function getHeadersForUrl(url: string, options: HeadersForUrlOptions = {}
   try {
     if (
       options.token !== undefined &&
-      options.token !== "" &&
+      options.token.trim() !== "" &&
+      !/[\u0000-\u001f\u007f-\u009f]/.test(options.token) &&
       isExactGithubApiUrl(url)
     ) {
       headers.Authorization = `Bearer ${options.token}`;

@@ -352,7 +352,41 @@ describe("scripts/run-local.mjs negative cases", () => {
       // temporary environment removed.
       { timeoutMs: 1500, signal: "SIGINT", env: { MOCK_CANARY_SCENARIO: "timeout" } },
     );
+    expect(result.code).toBe(130);
+    expect(listTemp()).toEqual(before);
+  }, 60_000);
+
+  it.skipIf(skipProcessScenarios)("SIGTERM is forwarded, cleans up, and exits with the interrupt code", async () => {
+    const fixturesDir = path.join(tmpDir, "fixtures");
+    fs.mkdirSync(fixturesDir, { recursive: true });
+    const before = listTemp();
+    const result = await runScript(
+      [
+        "--engine",
+        MOCK_ENGINE,
+        "--fixtures-dir",
+        fixturesDir,
+        "--input",
+        "version=0.1.0",
+        "--input",
+        "upload-report=false",
+        "--input",
+        "engine-env-passthrough=MOCK_CANARY_SCENARIO",
+      ],
+      { timeoutMs: 1500, signal: "SIGTERM", env: { MOCK_CANARY_SCENARIO: "timeout" } },
+    );
+    expect(result.code).toBe(130);
+    expect(listTemp()).toEqual(before);
+  }, 60_000);
+
+  it.skipIf(skipProcessScenarios)("propagates a non-zero Action exit code from an execution failure", async () => {
+    const before = listTemp();
+    const result = await runScript([...commonActionArgs(tmpDir)], {
+      env: { MOCK_CANARY_SCENARIO: "internal-error" },
+    });
     expect(result.code).not.toBe(0);
+    expect(result.code).not.toBe(2);
+    expect(result.stdout).toContain("Action exit code:");
     expect(listTemp()).toEqual(before);
   }, 60_000);
 });

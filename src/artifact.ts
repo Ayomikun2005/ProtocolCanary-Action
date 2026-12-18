@@ -247,3 +247,67 @@ export async function uploadReceipt(
     return { uploaded: false, reason };
   }
 }
+
+/** Stable prefix of the opt-in redacted diagnostics artifact (#331). */
+export const DIAGNOSTICS_ARTIFACT_PREFIX = "stellar-canary-diagnostics";
+
+/**
+ * Artifact name for the diagnostics bundle: run-scoped when a run ID exists,
+ * otherwise a short unique suffix. Never includes user inputs or secrets.
+ */
+export function diagnosticsArtifactName(runId: string | undefined): string {
+  const id = runId?.trim() ?? "";
+  if (id !== "") {
+    return `${DIAGNOSTICS_ARTIFACT_PREFIX}-${sanitizeDifferentiator(id)}`;
+  }
+  const unique = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  return `${DIAGNOSTICS_ARTIFACT_PREFIX}-${unique}`;
+}
+
+/**
+ * Uploads the opt-in redacted diagnostics bundle. Like the report and receipt
+ * uploads this is auxiliary: failures are logged and returned, never thrown,
+ * and never replace the original execution failure.
+ */
+export async function uploadDiagnostics(
+  diagnosticsPath: string,
+  retentionDays?: number,
+): Promise<ArtifactUploadOutcome> {
+  const preferredName = diagnosticsArtifactName(process.env.GITHUB_RUN_ID);
+  let name = preferredName;
+  const options = retentionDays !== undefined ? { retentionDays } : undefined;
+  try {
+    const client = new DefaultArtifactClient();
+    let response;
+    try {
+      response = await client.uploadArtifact(
+        name,
+        [diagnosticsPath],
+        path.dirname(diagnosticsPath),
+        ...(options !== undefined ? [options] : []),
+      );
+    } catch (error) {
+      if (!isArtifactNameCollision(error)) {
+        throw error;
+      }
+      const unique = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      name = `${preferredName}-${unique}`;
+      response = await client.uploadArtifact(
+        name,
+        [diagnosticsPath],
+        path.dirname(diagnosticsPath),
+        ...(options !== undefined ? [options] : []),
+      );
+    }
+    core.info(`Uploaded ${name} artifact.`);
+    return {
+      uploaded: true,
+      name,
+      ...(response?.id !== undefined ? { id: response.id } : {}),
+    };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    core.warning(`Failed to upload ${name} artifact: ${reason}`);
+    return { uploaded: false, reason };
+  }
+}

@@ -177,10 +177,11 @@ export function maskRpcUrl(url: string): string {
       return url; // No sensitive parts to mask
     }
 
-    const schemeEnd = url.indexOf("://") + 3;
-    if (schemeEnd === 3) {
+    const schemeDelimiter = url.indexOf("://");
+    if (schemeDelimiter === -1) {
       return url; // Not a valid URL format, return as-is
     }
+    const schemeEnd = schemeDelimiter + 3;
 
     const remainder = url.slice(schemeEnd);
     const queryStart = remainder.indexOf("?");

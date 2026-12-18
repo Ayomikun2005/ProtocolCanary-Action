@@ -4,6 +4,8 @@ export interface CellFactsEnvironment {
   CELL_ID?: string;
   ENGINE_REF?: string;
   PACK_REF?: string;
+  PROTOCOL?: string | undefined;
+  WRAPPER_OUTCOME?: string | undefined;
   ENGINE_COMMIT?: string;
   FIXTURES_COMMIT?: string;
   ACTION_COMMIT?: string;
@@ -29,7 +31,12 @@ export interface MatrixCollectionReport {
   runUrl: string;
   executionMode: string;
   expectedCellCount: number;
-  cells: Array<ClassifiedCell & { facts: CellFacts | null }>;
+  cells: Array<ClassifiedCell & {
+    wrapperClassification?: string | null;
+    wrapperReason?: string | null;
+    wrapperEvidence?: string | null;
+    facts: CellFacts | null;
+  }>;
   issues: MatrixWorkflowIssue[];
   hasFailures: boolean;
   table: string;
