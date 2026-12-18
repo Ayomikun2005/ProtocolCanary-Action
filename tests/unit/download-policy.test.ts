@@ -249,3 +249,17 @@ describe("policy module isolation (#425)", () => {
     expect(source).not.toMatch(/\bfetch\(/);
   });
 });
+
+describe("getHeadersForUrl token validation (#861)", () => {
+  it.each(["", "   ", "tok\nen", "tok\u0000en", "tok\u007fen"])("ignores invalid token %j", (token) => {
+    const headers = getHeadersForUrl("https://api.github.com/repos/o/r", { token });
+    expect(headers.Authorization).toBeUndefined();
+  });
+
+  it("attaches a valid bearer token only for exact api.github.com", () => {
+    expect(getHeadersForUrl("https://api.github.com/repos/o/r", { token: "valid-token" }).Authorization).toBe(
+      "Bearer valid-token",
+    );
+    expect(getHeadersForUrl("https://example.test/x", { token: "valid-token" }).Authorization).toBeUndefined();
+  });
+});
