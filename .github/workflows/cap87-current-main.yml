@@ -1,0 +1,164 @@
+name: CAP-87 Current-Main Integration
+
+# Scheduled cross-repository integration lane for the current main branches
+# of Protocol-Canary Engine and ProtocolCanary-Fixtures. The immutable pinned
+# baseline lives in cap87-conformance.yml and is not changed by this lane.
+# This workflow is local-only: it does not call Stellar RPC, deploy contracts,
+# sign transactions, submit transactions, or broadcast.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cap87-current-main:
+    name: CAP-87 current-main integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Checkout Protocol-Canary Engine main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: StellarCanary/Protocol-Canary
+          ref: main
+          path: engine
+          persist-credentials: false
+
+      - name: Checkout ProtocolCanary Fixtures main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: StellarCanary/ProtocolCanary-Fixtures
+          ref: main
+          path: fixtures
+          persist-credentials: false
+
+      - name: Resolve tested revisions
+        id: revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine_sha="$(git -C engine rev-parse --verify HEAD)"
+          fixtures_sha="$(git -C fixtures rev-parse --verify HEAD)"
+          {
+            echo "engine_sha=${engine_sha}"
+            echo "fixtures_sha=${fixtures_sha}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust 1.91.0
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.91.0
+          components: rustfmt, clippy
+
+      - name: Check Engine CAP-87 formatting
+        id: engine-fmt
+        run: cargo fmt --manifest-path engine/tests/cap87-env/Cargo.toml -- --check
+
+      - name: Run Engine CAP-87 Soroban Env tests
+        id: engine-tests
+        run: cargo test --manifest-path engine/tests/cap87-env/Cargo.toml --test cap87_ml_dsa_env
+
+      - name: Run Engine CAP-87 Clippy
+        id: engine-clippy
+        run: cargo clippy --manifest-path engine/tests/cap87-env/Cargo.toml --all-targets -- -D warnings
+
+      - name: Check Fixtures CAP-87 formatting
+        id: fixtures-fmt
+        run: cargo fmt --manifest-path fixtures/tools/ml-dsa-vectors/Cargo.toml -- --check
+
+      - name: Run Fixtures verifier tests
+        id: fixtures-tests
+        run: cargo test --manifest-path fixtures/tools/ml-dsa-vectors/Cargo.toml --bin verify
+
+      - name: Run Fixtures CAP-87 Clippy
+        id: fixtures-clippy
+        run: cargo clippy --manifest-path fixtures/tools/ml-dsa-vectors/Cargo.toml --all-targets -- -D warnings
+
+      - name: Independently verify all public CAP-87 vectors
+        id: vectors
+        env:
+          ML_DSA_VECTOR_SEED_HEX: ""
+        run: |
+          unset ML_DSA_VECTOR_SEED_HEX
+          cargo run --manifest-path fixtures/tools/ml-dsa-vectors/Cargo.toml --bin verify -- fixtures/tests/vectors/cap-0087
+
+      - name: Publish CAP-87 current-main summary
+        if: always()
+        env:
+          ENGINE_SHA: ${{ steps.revisions.outputs.engine_sha }}
+          FIXTURES_SHA: ${{ steps.revisions.outputs.fixtures_sha }}
+          ENGINE_FMT: ${{ steps.engine-fmt.outcome }}
+          ENGINE_TESTS: ${{ steps.engine-tests.outcome }}
+          ENGINE_CLIPPY: ${{ steps.engine-clippy.outcome }}
+          FIXTURES_FMT: ${{ steps.fixtures-fmt.outcome }}
+          FIXTURES_TESTS: ${{ steps.fixtures-tests.outcome }}
+          FIXTURES_CLIPPY: ${{ steps.fixtures-clippy.outcome }}
+          VECTORS: ${{ steps.vectors.outcome }}
+        shell: bash
+        run: |
+          {
+            echo "## CAP-87 current-main integration"
+            echo ""
+            echo "| Revision | Requested ref | Resolved commit |"
+            echo "|---|---|---|"
+            echo "| Engine | \`main\` | \`${ENGINE_SHA:-unavailable}\` |"
+            echo "| Fixtures | \`main\` | \`${FIXTURES_SHA:-unavailable}\` |"
+            echo ""
+            echo "| Evidence | Result |"
+            echo "|---|---|"
+            echo "| Engine Soroban Env tests (24 scenarios) | ${ENGINE_TESTS} |"
+            echo "| Engine formatting | ${ENGINE_FMT} |"
+            echo "| Engine Clippy | ${ENGINE_CLIPPY} |"
+            echo "| Fixtures verifier tests | ${FIXTURES_TESTS} |"
+            echo "| Fixtures formatting | ${FIXTURES_FMT} |"
+            echo "| Fixtures Clippy | ${FIXTURES_CLIPPY} |"
+            echo "| Independent public-vector verification (24 vectors) | ${VECTORS} |"
+            echo ""
+            echo "**Classification:** current-main cross-repository integration. The pinned immutable baseline remains in \`cap87-conformance.yml\`."
+            echo ""
+            echo "**Live network compatibility:** NOT TESTED. This workflow is local-only and does not call Stellar RPC, deploy a contract, sign a transaction, or submit/broadcast a transaction."
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "workflow=cap87-current-main"
+            echo "requested_engine_ref=main"
+            echo "resolved_engine_sha=${ENGINE_SHA:-unavailable}"
+            echo "requested_fixtures_ref=main"
+            echo "resolved_fixtures_sha=${FIXTURES_SHA:-unavailable}"
+            echo "engine_fmt=${ENGINE_FMT}"
+            echo "engine_tests=${ENGINE_TESTS}"
+            echo "engine_clippy=${ENGINE_CLIPPY}"
+            echo "fixtures_fmt=${FIXTURES_FMT}"
+            echo "fixtures_tests=${FIXTURES_TESTS}"
+            echo "fixtures_clippy=${FIXTURES_CLIPPY}"
+            echo "vectors=${VECTORS}"
+          } > cap87-current-main-evidence.txt
+
+      - name: Upload CAP-87 current-main evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cap87-current-main-evidence
+          path: cap87-current-main-evidence.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Report incompatible Engine/Fixtures pair
+        if: failure()
+        shell: bash
+        env:
+          ENGINE_SHA: ${{ steps.revisions.outputs.engine_sha }}
+          FIXTURES_SHA: ${{ steps.revisions.outputs.fixtures_sha }}
+        run: |
+          echo "::error::CAP-87 current-main integration failed for Engine \`${ENGINE_SHA:-unknown}\` and Fixtures \`${FIXTURES_SHA:-unknown}\`. Inspect the failing step and revision table above; the pinned baseline is reported separately."
+          exit 1

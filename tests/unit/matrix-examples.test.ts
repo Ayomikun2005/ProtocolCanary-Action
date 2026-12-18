@@ -212,3 +212,127 @@ describe("example matrix-aggregation workflow (#368)", () => {
     expect(summary).toContain("| payments | **missing**");
   });
 });
+describe("example matrix aggregation JSON-first behavior (#828) and checkout credentials (#829)", () => {
+  const WORKFLOW_SOURCE = fs.readFileSync(AGGREGATION_PATH, "utf8");
+  const CHECK_SOURCE_TEXT = fs.readFileSync(CHECK_PATH, "utf8");
+
+  function extractScript(source: string): string {
+    const lines = source.split(/\r?\n/);
+    const start = lines.findIndex((line) => line.trim() === "node - <<'NODE'");
+    const end = lines.findIndex((line, index) => index > start && line.trim() === "NODE");
+    return lines.slice(start + 1, end).join("\n");
+  }
+
+  function runWith(fixture: (reportsDir: string) => void): string {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "matrix-agg-jsonfirst-"));
+    try {
+      const reportsDir = path.join(workspace, "matrix-reports");
+      fs.mkdirSync(reportsDir, { recursive: true });
+      fixture(reportsDir);
+      const scriptPath = path.join(workspace, "aggregate.cjs");
+      fs.writeFileSync(scriptPath, extractScript(WORKFLOW_SOURCE));
+      const summaryPath = path.join(workspace, "summary.md");
+      execFileSync(process.execPath, [scriptPath], {
+        cwd: workspace,
+        env: {
+          ...process.env,
+          EXPECTED_TARGETS: "payments ledger escrow",
+          REPORTS_DIR: reportsDir,
+          GITHUB_STEP_SUMMARY: summaryPath,
+        },
+      });
+      return fs.readFileSync(summaryPath, "utf8");
+    } finally {
+      fs.rmSync(workspace, { recursive: true, force: true });
+    }
+  }
+
+  it("uses a valid JSON report even when the leg status text file says something else", () => {
+    const summary = runWith((reportsDir) => {
+      const payments = path.join(reportsDir, "report-payments");
+      fs.mkdirSync(payments, { recursive: true });
+      fs.writeFileSync(path.join(payments, "canary-status-payments.txt"), "target=payments\nstatus=pass\n");
+      fs.writeFileSync(
+        path.join(payments, "report.json"),
+        JSON.stringify({ status: "fail", results: [{ status: "pass" }, { status: "error" }] }),
+      );
+    });
+
+    expect(summary).toContain("| payments | fail | 1 | 0 | 0 | 1 |");
+    expect(summary).not.toContain("| payments | pass |");
+  });
+
+  it("keeps malformed JSON invalid even when a status file claims a pass", () => {
+    const summary = runWith((reportsDir) => {
+      const payments = path.join(reportsDir, "report-payments");
+      fs.mkdirSync(payments, { recursive: true });
+      fs.writeFileSync(path.join(payments, "canary-status-payments.txt"), "status=pass\n");
+      fs.writeFileSync(path.join(payments, "report.json"), "{ broken");
+    });
+
+    expect(summary).toContain("| payments | invalid |");
+    expect(summary).not.toContain("| payments | pass |");
+  });
+
+  it("marks an incomplete JSON report explicitly instead of passing", () => {
+    const summary = runWith((reportsDir) => {
+      const payments = path.join(reportsDir, "report-payments");
+      fs.mkdirSync(payments, { recursive: true });
+      fs.writeFileSync(path.join(payments, "report.json"), JSON.stringify({ status: "pass" }));
+    });
+
+    expect(summary).toContain("| payments | incomplete |");
+  });
+
+  it("retains the status file as an explicit fallback only when no JSON report exists", () => {
+    const summary = runWith((reportsDir) => {
+      const payments = path.join(reportsDir, "report-payments");
+      fs.mkdirSync(payments, { recursive: true });
+      fs.writeFileSync(path.join(payments, "canary-status-payments.txt"), "status=warning\n");
+    });
+
+    expect(summary).toContain("| payments | warning |");
+  });
+
+  it("sets persist-credentials: false on every checkout in the example workflows", () => {
+    for (const source of [WORKFLOW_SOURCE, CHECK_SOURCE_TEXT]) {
+      expect(source).toMatch(/uses: actions\/checkout@[^\r\n]+\r?\n\s+with:\r?\n\s+persist-credentials: false/);
+    }
+  });
+});
+
+describe("CAP-87 conformance workflows (#787, #788)", () => {
+  const REPO_ROOT = path.join(__dirname, "..", "..");
+  const PINNED_PATH = path.join(REPO_ROOT, ".github", "workflows", "cap87-conformance.yml");
+  const CURRENT_PATH = path.join(REPO_ROOT, ".github", "workflows", "cap87-current-main.yml");
+  const PINNED = fs.readFileSync(PINNED_PATH, "utf8");
+  const CURRENT = fs.readFileSync(CURRENT_PATH, "utf8");
+
+  it("declares optional engine-ref and fixtures-ref dispatch inputs with empty defaults", () => {
+    expect(PINNED).toMatch(/workflow_dispatch:\s*\n\s+inputs:\s*\n\s+engine-ref:/);
+    expect(PINNED).toMatch(/\n\s+fixtures-ref:/);
+    expect(PINNED).toContain("default: \"\"");
+    expect(PINNED).toContain("a25a2338dc417ea4c90c405d6bfe796ec2d6af0b");
+    expect(PINNED).toContain("734eb11a279e204c327b6e1094e0fcf6bf9ddc76");
+  });
+
+  it("keeps read-only permissions and records requested/resolved revisions as evidence", () => {
+    for (const source of [PINNED, CURRENT]) {
+      expect(source).toContain("permissions:");
+      expect(source).toContain("contents: read");
+      expect(source).not.toMatch(/contents:\s*write|pull-requests:\s*write|write-all/);
+      expect(source).toContain("rev-parse --verify HEAD");
+      expect(source).toContain("GITHUB_STEP_SUMMARY");
+      expect(source).toContain("actions/upload-artifact@");
+    }
+  });
+
+  it("adds a scheduled, manually dispatchable current-main lane separate from the pinned baseline", () => {
+    expect(CURRENT).toMatch(/on:\s*\n\s+schedule:/);
+    expect(CURRENT).toMatch(/workflow_dispatch:/);
+    expect(CURRENT).toContain("repository: StellarCanary/Protocol-Canary");
+    expect(CURRENT).toContain("repository: StellarCanary/ProtocolCanary-Fixtures");
+    expect(CURRENT).toMatch(/ref: main/);
+    expect(CURRENT).not.toMatch(/stellar\.org|soroban-testnet|\bPAT\b|\bsecrets\./);
+  });
+});
