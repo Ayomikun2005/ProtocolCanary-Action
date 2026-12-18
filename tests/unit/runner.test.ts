@@ -15,6 +15,7 @@ import type { ActionInputs } from "../../src/inputs";
 import {
   MAX_STDERR_CAPTURE_BYTES,
   MAX_STDOUT_CAPTURE_BYTES,
+  MAX_TIMER_MS,
   SIGKILL_GRACE_MS,
   STDERR_DROPPED_NOTICE,
   FIXTURE_SURFACE_CACHE_DIR_MIN_VERSION,
@@ -120,6 +121,7 @@ function mockCanaryEnv(): ChildProcessEnvironment {
   return buildChildEnvironment(process.env, process.platform, [
     "MOCK_CANARY_SCENARIO",
     "MOCK_CANARY_VERSION",
+    "MOCK_CANARY_JUNIT_SCENARIO",
   ]).env;
 }
 
@@ -761,16 +763,16 @@ describe("junit-report rendering through the engine (#423)", () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "canary-junit-"));
     reportPath = path.join(dir, "stellar-canary-report.json");
     fs.writeFileSync(reportPath, JSON.stringify(report({})), "utf8");
-    previousScenario = process.env.MOCK_CANARY_SCENARIO;
-    delete process.env.MOCK_CANARY_SCENARIO;
+    previousScenario = process.env.MOCK_CANARY_JUNIT_SCENARIO;
+    delete process.env.MOCK_CANARY_JUNIT_SCENARIO;
   });
 
   afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
     if (previousScenario === undefined) {
-      delete process.env.MOCK_CANARY_SCENARIO;
+      delete process.env.MOCK_CANARY_JUNIT_SCENARIO;
     } else {
-      process.env.MOCK_CANARY_SCENARIO = previousScenario;
+      process.env.MOCK_CANARY_JUNIT_SCENARIO = previousScenario;
     }
   });
 
@@ -796,7 +798,7 @@ describe("junit-report rendering through the engine (#423)", () => {
   });
 
   it("reports an engine without the report command as a failure, producing nothing", async () => {
-    process.env.MOCK_CANARY_SCENARIO = "junit-unknown";
+    process.env.MOCK_CANARY_JUNIT_SCENARIO = "junit-unknown";
     const outcome = await render();
     expect(outcome.path).toBeUndefined();
     expect(outcome.reason).toContain("exited with code 2");
@@ -805,7 +807,7 @@ describe("junit-report rendering through the engine (#423)", () => {
   });
 
   it("reports a non-zero render exit as a failure, producing nothing", async () => {
-    process.env.MOCK_CANARY_SCENARIO = "junit-fail";
+    process.env.MOCK_CANARY_JUNIT_SCENARIO = "junit-fail";
     const outcome = await render();
     expect(outcome.path).toBeUndefined();
     expect(outcome.reason).toContain("exited with code 5");
@@ -814,7 +816,7 @@ describe("junit-report rendering through the engine (#423)", () => {
   });
 
   it("reports empty engine output as a failure, producing nothing", async () => {
-    process.env.MOCK_CANARY_SCENARIO = "junit-empty";
+    process.env.MOCK_CANARY_JUNIT_SCENARIO = "junit-empty";
     const outcome = await render();
     expect(outcome.path).toBeUndefined();
     expect(outcome.reason).toContain("produced no output");
@@ -1579,5 +1581,57 @@ describe("runCheck capture limits at their exact boundaries (#514)", () => {
       expect(result.exitCode).toBe(3);
       expect(result.stdout).toBe("first");
     });
+  });
+});
+
+describe("runner validation and path boundaries (#887, #888)", () => {
+  beforeEach(() => {
+    spawnMock.mockClear();
+  });
+
+  it.each([0, -1, NaN, Infinity, MAX_TIMER_MS + 1])(
+    "rejects invalid sigkillGraceMs %j before spawning",
+    async (sigkillGraceMs) => {
+      await expect(
+        runCheck("fake-canary", ["check"], 1000, { sigkillGraceMs }),
+      ).rejects.toThrow(/sigkillGraceMs/);
+      expect(spawnMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("wraps a synchronous spawn throw in CanaryExecutionFailedError", async () => {
+    spawnMock.mockImplementationOnce(() => {
+      throw new Error("spawn exploded");
+    });
+    await expect(runCheck("fake-canary", ["check"], 1000)).rejects.toThrow(CanaryExecutionFailedError);
+    await expect(runCheck("fake-canary", ["check"], 1000)).rejects.toThrow(/Failed to start/);
+  });
+
+  it("handles synchronous spawn throw with non-Error values", async () => {
+    spawnMock.mockImplementationOnce(() => {
+      throw "string failure";
+    });
+    await expect(runCheck("fake-canary", ["check"], 1000)).rejects.toThrow(CanaryExecutionFailedError);
+  });
+
+  it("recognizes .json suffixes case-insensitively", () => {
+    expect(junitFilePath("/tmp/report.JSON")).toBe("/tmp/report.junit.xml");
+    expect(junitFilePath("/tmp/report.Json")).toBe("/tmp/report.junit.xml");
+    expect(junitFilePath("/tmp/report.json")).toBe("/tmp/report.junit.xml");
+    expect(junitFilePath("/tmp/report")).toBe("/tmp/report.junit.xml");
+  });
+
+  it("treats differing Windows drive-letter casing as the same working directory", async () => {
+    const original = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    try {
+      const cwd = path.resolve(".");
+      const args = buildCheckArgs({ ...BASE_INPUTS, workingDirectory: cwd.toUpperCase() });
+      expect(args).not.toContain("--project-root");
+      const other = buildCheckArgs({ ...BASE_INPUTS, workingDirectory: `${cwd}${path.sep}sub` });
+      expect(other).toContain("--project-root");
+    } finally {
+      if (original !== undefined) Object.defineProperty(process, "platform", original);
+    }
   });
 });

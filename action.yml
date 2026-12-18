@@ -270,17 +270,20 @@ inputs:
 
   fail-on-warning:
     description: >-
-      Fail the check when Protocol Canary reports warnings. This input is
-      ignored with a warning until Protocol-Canary releases a version that
-      supports `--fail-on-warning`; it defaults to `false`.
+      Fail the check when Protocol Canary reports warnings. Forwarded as
+      `--fail-on-warning` for Protocol-Canary v0.3.0 and later. With an older
+      Engine version the input is not forwarded and a warning note names the
+      input and the required version. Defaults to `false`.
     required: false
     default: "false"
 
   offline:
     description: >-
-      Run without network fixtures. This input is ignored with a warning
-      until Protocol-Canary releases a version that supports `--offline`;
-      it defaults to `false`.
+      Skip network-dependent fixtures. Forwarded as `--offline` for
+      Protocol-Canary v0.3.0 and later (the same first release as
+      `fail-on-warning`). With an older Engine version the input is not
+      forwarded and a warning note names the input and the required version.
+      Defaults to `false`.
     required: false
     default: "false"
 
@@ -462,9 +465,10 @@ outputs:
   report:
     description: >-
       Absolute path to the generated JSON report file. Only set when Canary
-      produced output to parse; empty/unset on an execution failure (when
-      status is `execution-failed`), unlike `passed`/`warnings`/`failures`/`errors`,
-      which are explicitly set to `0` in that case.
+      produced output to parse; explicitly cleared to an empty string on an
+      execution failure (when status is `execution-failed`), like the other
+      report-derived outputs; `passed`/`warnings`/`failures`/`errors` are
+      explicitly set to `0` in that case.
   coverage-state:
     description: >-
       How completely the fixture set was exercised: `full` when every
@@ -479,13 +483,15 @@ outputs:
     description: >-
       Absolute path to the generated Execution Receipt JSON. Only set when
       `generate-receipt` is `true` and Canary produced a parseable report;
-      unset otherwise, including on an execution failure.
+      explicitly cleared to an empty string otherwise, including on an
+      execution failure.
   junit-report-path:
     description: >-
       Absolute path to the generated JUnit XML file. Only set when
       `junit-report` is `true` and the engine's `report --format junit`
-      command succeeded; unset otherwise (input disabled, engine without
-      the command, or a failed/empty render) and on an execution failure.
+      command succeeded; explicitly cleared to an empty string otherwise (input
+      disabled, engine without the command, or a failed/empty render) and on
+      an execution failure.
       A failed render is always a warning, never a status change.
   artifact-name:
     description: >-

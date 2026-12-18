@@ -16,7 +16,7 @@ Canary version: 0\.1\.0
 
 #### Failures
 
-- `xdr|<script>alert(1)</script>` (xdr) — unexpected \| \*emphasis\* \<script\>alert\(1\)\</script\>
+- `xdr\|<script>alert(1)</script>` (xdr) — unexpected \| \*emphasis\* \<script\>alert\(1\)\</script\>
 ```text
 literal ` tick
 second line

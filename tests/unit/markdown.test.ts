@@ -122,17 +122,17 @@ describe("maskRpcUrl (#416)", () => {
     expect(maskRpcUrl("https://user:pass@example.com/rpc")).toBe("https://[REDACTED]@example.com/rpc");
   });
 
-  it("masks a query string with the ?[REDACTED] placeholder", () => {
-    expect(maskRpcUrl("https://example.com/rpc?token=secret")).toBe("https://example.com/rpc?[REDACTED]");
+  it("masks a query string with the [REDACTED] placeholder", () => {
+    expect(maskRpcUrl("https://example.com/rpc?token=secret")).toBe("https://example.com/rpc[REDACTED]");
   });
 
-  it("masks a fragment with the ?[REDACTED] placeholder", () => {
-    expect(maskRpcUrl("https://example.com/rpc#secret")).toBe("https://example.com/rpc?[REDACTED]");
+  it("masks a fragment with the [REDACTED] placeholder", () => {
+    expect(maskRpcUrl("https://example.com/rpc#secret")).toBe("https://example.com/rpc[REDACTED]");
   });
 
   it("masks userinfo and a query/fragment together", () => {
     expect(maskRpcUrl("https://user:pass@example.com/rpc?token=secret#fragment")).toBe(
-      "https://[REDACTED]@example.com/rpc?[REDACTED]",
+      "https://[REDACTED]@example.com/rpc[REDACTED]",
     );
   });
 
@@ -140,12 +140,21 @@ describe("maskRpcUrl (#416)", () => {
     const token = "ghp_" + "a".repeat(36);
     expect(maskRpcUrl(`https://example.com/${token}/rpc`)).toBe("https://example.com/[REDACTED]/rpc");
     expect(maskRpcUrl(`https://example.com/${token}/rpc?x=1`)).toBe(
-      "https://example.com/[REDACTED]/rpc?[REDACTED]",
+      "https://example.com/[REDACTED]/rpc[REDACTED]",
     );
   });
 
   it("returns a non-URL value unchanged", () => {
     expect(maskRpcUrl("not a url")).toBe("not a url");
+  });
+
+  it("returns schemeless values unchanged without accidental slicing (#901)", () => {
+    expect(maskRpcUrl("mailto:user@example.com?x=1")).toBe("mailto:user@example.com?x=1");
+    expect(maskRpcUrl("urn:example:secret#fragment")).toBe("urn:example:secret#fragment");
+  });
+
+  it("masks credentials and query values in an IPv6 authority while preserving safe parts (#901)", () => {
+    expect(maskRpcUrl("https://user:pass@[::1]:8443/rpc?k=v")).toBe("https://[REDACTED]@[::1]:8443/rpc[REDACTED]");
   });
 });
 
@@ -284,12 +293,12 @@ describe("maskRpcUrl edge cases (#515)", () => {
     ["password only", "https://:pw@h.example/p", "https://[REDACTED]@h.example/p"],
     ["user and password", "https://u:pw@h.example/p", "https://[REDACTED]@h.example/p"],
     ["user and password, no path", "https://u:pw@h.example", "https://[REDACTED]@h.example"],
-    ["query only", "https://h.example/p?k=v", "https://h.example/p?[REDACTED]"],
-    ["fragment only", "https://h.example/p#frag", "https://h.example/p?[REDACTED]"],
-    ["query and fragment", "https://h.example/p?k=v#frag", "https://h.example/p?[REDACTED]"],
-    ["everything", "https://u:pw@h.example/p?k=v#frag", "https://[REDACTED]@h.example/p?[REDACTED]"],
-    ["user and query, no path", "https://u@h.example?k=v", "https://[REDACTED]@h.example?[REDACTED]"],
-    ["user and fragment, no path", "https://u@h.example#f", "https://[REDACTED]@h.example?[REDACTED]"],
+    ["query only", "https://h.example/p?k=v", "https://h.example/p[REDACTED]"],
+    ["fragment only", "https://h.example/p#frag", "https://h.example/p[REDACTED]"],
+    ["query and fragment", "https://h.example/p?k=v#frag", "https://h.example/p[REDACTED]"],
+    ["everything", "https://u:pw@h.example/p?k=v#frag", "https://[REDACTED]@h.example/p[REDACTED]"],
+    ["user and query, no path", "https://u@h.example?k=v", "https://[REDACTED]@h.example[REDACTED]"],
+    ["user and fragment, no path", "https://u@h.example#f", "https://[REDACTED]@h.example[REDACTED]"],
     ["loopback with a port", "http://u:pw@127.0.0.1:8000/rpc", "http://[REDACTED]@127.0.0.1:8000/rpc"],
   ])("masks %s", (_name, input, expected) => {
     const masked = maskRpcUrl(input);

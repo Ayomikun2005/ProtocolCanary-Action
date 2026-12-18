@@ -228,7 +228,13 @@ export function getInputs(): ActionInputs {
   const protocol = parseProtocol(core.getInput("protocol"));
   const config = parseConfig(core.getInput("config"));
   const workingDirectory = parseWorkingDirectory(core.getInput("working-directory"));
-  const network = optional(core.getInput("network"));
+  const rawNetwork = core.getInput("network");
+  if (CONTROL_CHARACTERS.test(rawNetwork)) {
+    throw new InvalidInputError(
+      `Invalid "network" input: ${JSON.stringify(rawNetwork)}. Control characters are not allowed in a network name.`,
+    );
+  }
+  const network = optional(rawNetwork);
   const networkPassphrase = parseNetworkPassphrase(core.getInput("network-passphrase", { trimWhitespace: false }));
   const rpcUrl = parseRpcUrl(core.getInput("rpc-url"));
   if (rpcUrl !== undefined) {
@@ -246,7 +252,13 @@ export function getInputs(): ActionInputs {
     0,
     RPC_RETRY_DELAY_MS_MAX,
   );
-  const fixturesDir = core.getInput("fixtures-dir") || "fixtures";
+  const rawFixturesDir = core.getInput("fixtures-dir");
+  if (CONTROL_CHARACTERS.test(rawFixturesDir)) {
+    throw new InvalidInputError(
+      `Invalid "fixtures-dir" input: ${JSON.stringify(rawFixturesDir)}. Control characters are not allowed in a fixtures directory path.`,
+    );
+  }
+  const fixturesDir = optional(rawFixturesDir) ?? "fixtures";
   const fixture = parseScopedFilter(core.getInput("fixture"), "fixture");
   const surface = parseSurface(core.getInput("surface"));
   const cacheDir = parseScopedFilter(core.getInput("cache-dir"), "cache-dir");
@@ -568,28 +580,44 @@ function parseFixturesPackVersion(raw: string): string | undefined {
  * @param rpcUrl The validated RPC URL string (already validated as https:// or
  *   permitted plain http:// for localhost/127.0.0.1).
  */
+const MIN_SECRET_MASK_LENGTH = 4;
+
+/** Decodes a URL credential component without throwing on malformed percent-encoding. */
+function safeDecodeCredential(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function maskRpcUrlSecrets(rpcUrl: string, setSecret: (secret: string) => void): void {
   const parsed = new URL(rpcUrl);
   let hasSensitive = false;
 
+  const register = (value: string): void => {
+    if (value.length >= MIN_SECRET_MASK_LENGTH) {
+      setSecret(value);
+    }
+  };
+
   // 1. Username and password from URL userinfo.
-  if (parsed.username !== "") {
-    setSecret(parsed.username);
-    hasSensitive = true;
-  }
-  if (parsed.password !== "") {
-    setSecret(parsed.password);
-    hasSensitive = true;
+  for (const rawComponent of [parsed.username, parsed.password]) {
+    if (rawComponent !== "") {
+      hasSensitive = true;
+      const decoded = safeDecodeCredential(rawComponent);
+      register(decoded);
+      if (decoded !== rawComponent) {
+        register(rawComponent);
+      }
+    }
   }
 
-  // 2. Every query parameter value.
-  if (parsed.searchParams.size > 0) {
-    for (const [, value] of parsed.searchParams.entries()) {
-      const decodedValue = decodeURIComponent(value);
-      if (decodedValue !== "") {
-        setSecret(decodedValue);
-        hasSensitive = true;
-      }
+  // 2. Every query parameter value. URLSearchParams values are already decoded.
+  for (const [, value] of parsed.searchParams.entries()) {
+    if (value !== "") {
+      hasSensitive = true;
+      register(value);
     }
   }
 
@@ -597,8 +625,8 @@ function maskRpcUrlSecrets(rpcUrl: string, setSecret: (secret: string) => void):
   if (parsed.hash && parsed.hash.length > 1) {
     const fragment = parsed.hash.slice(1); // strip leading #
     if (fragment !== "") {
-      setSecret(fragment);
       hasSensitive = true;
+      register(fragment);
     }
   }
 
@@ -839,8 +867,12 @@ function parseWorkingDirectory(raw: string): string {
  * {@link InvalidInputError} when the path is not an existing directory and
  * `allowEmpty` is false.
  */
-export function validateFixturesDir(fixturesDir: string, allowEmpty: boolean): string {
-  const resolved = path.resolve(fixturesDir);
+export function validateFixturesDir(
+  fixturesDir: string,
+  allowEmpty: boolean,
+  baseDir: string = process.cwd(),
+): string {
+  const resolved = path.resolve(baseDir, fixturesDir);
   let stats: fs.Stats;
   try {
     stats = fs.statSync(resolved);
@@ -879,6 +911,11 @@ export function validateFixturesDir(fixturesDir: string, allowEmpty: boolean): s
  * parseable URL is described with userinfo, query and fragment redacted, and
  * an unparseable value is described by non-sensitive facts only (#510). */
 function parseRpcUrl(raw: string): string | undefined {
+  if (CONTROL_CHARACTERS.test(raw)) {
+    throw new InvalidInputError(
+      'Invalid "rpc-url" input: control characters are not allowed in a URL.',
+    );
+  }
   const value = optional(raw);
   if (value === undefined) {
     return undefined;
@@ -899,11 +936,12 @@ function parseRpcUrl(raw: string): string | undefined {
   }
 
   const isLocalHttp =
-    parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1");
+    parsed.protocol === "http:" &&
+    (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]");
   if (parsed.protocol !== "https:" && !isLocalHttp) {
     throw new InvalidInputError(
       `Invalid "rpc-url" input: ${describeUrlSafely(parsed)}. Must be an https:// URL ` +
-        `(plain http:// is only accepted for localhost/127.0.0.1).`,
+        `(plain http:// is only accepted for localhost/127.0.0.1/[::1]).`,
     );
   }
 

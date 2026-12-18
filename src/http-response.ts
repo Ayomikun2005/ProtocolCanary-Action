@@ -47,15 +47,38 @@ export function consumeResponse(
   return new Promise((resolve, reject) => {
     let settled = false;
     let received = 0;
-    const host = new URL(url).host;
-    const header = response.headers["content-length"];
-    const expected = typeof header === "string" && /^\d+$/.test(header) ? Number(header) : undefined;
     const fail = (error: Error): void => {
       if (settled) return;
       settled = true;
       response.destroy();
       reject(error);
     };
+    if (!Number.isSafeInteger(limit) || limit <= 0) {
+      fail(new Error(`Invalid HTTP response byte limit: ${String(limit)}. Expected a positive safe integer.`));
+      return;
+    }
+    let host: string;
+    try {
+      host = new URL(url).host;
+    } catch {
+      fail(new Error("Invalid HTTP response URL: could not parse the URL."));
+      return;
+    }
+    const header = response.headers["content-length"];
+    let expected: number | undefined;
+    if (header !== undefined) {
+      const rawHeader = Array.isArray(header) ? (header.length === 1 ? header[0] : undefined) : header;
+      if (rawHeader === undefined || !/^\d+$/.test(rawHeader)) {
+        fail(new Error(`HTTP response from ${host} has an invalid Content-Length header`));
+        return;
+      }
+      const parsedLength = Number(rawHeader);
+      if (!Number.isSafeInteger(parsedLength)) {
+        fail(new Error(`HTTP response from ${host} has an unsafe Content-Length header`));
+        return;
+      }
+      expected = parsedLength;
+    }
     const oversized = (): Error => new Error(`HTTP response from ${host} exceeds the ${limit}-byte limit`);
     response.on("error", fail);
     response.on("aborted", () => fail(new Error(`HTTP response from ${host} was aborted`)));

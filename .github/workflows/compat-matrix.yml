@@ -15,6 +15,11 @@ on:
         type: string
         required: false
         default: "protocol-28,main"
+      protocol:
+        description: "Protocol to test: 28 (existing offline XDR lane) or 30 (CAP-84/CAP-88 offline XDR)"
+        type: string
+        required: false
+        default: "28"
 
 permissions:
   contents: read
@@ -44,10 +49,11 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           ENGINE_REFS: ${{ github.event.inputs['engine-refs'] || '' }}
           PACK_REFS: ${{ github.event.inputs['pack-refs'] || '' }}
+          PROTOCOL: ${{ github.event.inputs['protocol'] || '28' }}
         run: node scripts/compat-matrix-inputs.mjs
 
   matrix:
-    name: Offline CLI Compatibility (${{ matrix.engine_ref }}, ${{ matrix.pack_ref }})
+    name: Offline CLI + Action Compatibility (P${{ matrix.protocol }}, ${{ matrix.engine_ref }}, ${{ matrix.pack_ref }})
     needs: prepare
     if: needs.prepare.result == 'success'
     runs-on: ubuntu-latest
@@ -148,13 +154,25 @@ jobs:
         if: steps.build-engine.outcome == 'success'
         env:
           STELLAR_CANARY_BINARY: ${{ steps.build-engine.outputs.binary }}
-          COMPAT_CONFIG: ${{ github.workspace }}/tests/fixtures/real-engine/offline.stellar-canary.toml
+          PROTOCOL: ${{ matrix.protocol }}
+          COMPAT_CONFIG_28: ${{ github.workspace }}/tests/fixtures/real-engine/offline.stellar-canary.toml
+          COMPAT_CONFIG_30: ${{ github.workspace }}/tests/fixtures/real-engine/offline-protocol-30.stellar-canary.toml
         shell: bash
         run: |
           set -euo pipefail
           evidence_dir="${RUNNER_TEMP}/cell-evidence"
           mkdir -p "$evidence_dir"
-          protocol=28
+          protocol="${PROTOCOL:-28}"
+          if [ "$protocol" != "28" ] && [ "$protocol" != "30" ]; then
+            printf 'Unsupported protocol: %s\n' "$protocol" >"${evidence_dir}/stderr.txt"
+            echo "::error::Unsupported protocol ${protocol}; expected 28 or 30."
+            exit 1
+          fi
+          if [ "$protocol" = "30" ]; then
+            compat_config="$COMPAT_CONFIG_30"
+          else
+            compat_config="$COMPAT_CONFIG_28"
+          fi
           fixtures_dir="fixtures/protocol-${protocol}"
 
           if [ ! -d "$fixtures_dir" ]; then
@@ -167,7 +185,7 @@ jobs:
           timeout --foreground --signal=TERM --kill-after=30s 25m \
             "$STELLAR_CANARY_BINARY" check \
             --protocol "$protocol" \
-            --config "$COMPAT_CONFIG" \
+            --config "$compat_config" \
             --fixtures-dir "$fixtures_dir" \
             --format json \
             >"${evidence_dir}/report.json" 2>"${evidence_dir}/stderr.txt"
@@ -176,6 +194,19 @@ jobs:
 
           printf '%s\n' "$exit_code" >"${evidence_dir}/exit-code.txt"
           echo "stellar-canary check exited with code ${exit_code}."
+
+      - name: Run offline Action-wrapper check
+        id: run-action-wrapper
+        if: steps.build-engine.outcome == 'success'
+        shell: bash
+        env:
+          STELLAR_CANARY_BIN: ${{ steps.build-engine.outputs.binary }}
+          MATRIX_PACK_DIR: ${{ github.workspace }}/fixtures/protocol-${{ matrix.protocol }}
+          MATRIX_PROTOCOL: ${{ matrix.protocol }}
+          WRAPPER_EVIDENCE_DIR: ${{ runner.temp }}/cell-evidence
+          WRAPPER_WORKSPACE: ${{ github.workspace }}
+          ACTION_ENTRY: ${{ github.workspace }}/dist/index.js
+        run: node scripts/run-matrix-action-wrapper.mjs
 
       - name: Generate cell facts
         if: always()
@@ -187,11 +218,13 @@ jobs:
           FIXTURES_COMMIT: ${{ steps.checkout-fixtures.outputs.commit }}
           ACTION_COMMIT: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PROTOCOL: ${{ matrix.protocol }}
           EXECUTION_MODE: offline-xdr
           ENGINE_CHECKOUT_OUTCOME: ${{ steps.checkout-engine.outcome }}
           FIXTURES_CHECKOUT_OUTCOME: ${{ steps.checkout-fixtures.outcome }}
           BUILD_OUTCOME: ${{ steps.build-engine.outcome }}
           CHECK_OUTCOME: ${{ steps.run-check.outcome }}
+          WRAPPER_OUTCOME: ${{ steps.run-action-wrapper.outcome }}
           EVIDENCE_DIR: ${{ runner.temp }}/cell-evidence
         run: node scripts/compat-matrix-results.mjs cell
 
@@ -246,7 +279,7 @@ jobs:
           TABLE: ${{ steps.classify.outputs.TABLE }}
         shell: bash
         run: |
-          printf '%s\n\n' '### Offline Engine CLI compatibility matrix (XDR enabled; RPC and Soroban disabled)' >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n\n' '### Offline Engine CLI and Action-wrapper compatibility matrix (XDR enabled; RPC and Soroban disabled; CLI and wrapper classifications shown separately)' >> "$GITHUB_STEP_SUMMARY"
           if [ -n "$TABLE" ]; then
             printf '%s\n' "$TABLE" >> "$GITHUB_STEP_SUMMARY"
           else

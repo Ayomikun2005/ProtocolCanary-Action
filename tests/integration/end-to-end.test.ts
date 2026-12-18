@@ -112,6 +112,15 @@ const ENV_KEYS = [
   "GITHUB_STEP_SUMMARY",
   "MOCK_CANARY_SCENARIO",
   "MOCK_CANARY_VERSION",
+  "MOCK_CANARY_JUNIT_SCENARIO",
+  "INPUT_JUNIT-REPORT",
+  "INPUT_WORKING-DIRECTORY",
+  "INPUT_FAIL-ON-WARNING",
+  "INPUT_OFFLINE",
+  "INPUT_RPC-MAX-RETRIES",
+  "INPUT_RPC-RETRY-DELAY-MS",
+  "CUSTOM_ALLOWED",
+  "CUSTOM_DENIED_TOKEN",
   "INPUT_PROTOCOL",
   "INPUT_CONFIG",
   "INPUT_NETWORK",
@@ -181,7 +190,8 @@ function setUp(scenario: string, version = "0.1.0", omitVersion = false): Fixtur
   // #433: the engine now runs with the default allow-list instead of the job
   // environment, so the fixture's own scenario selectors have to be opted in
   // through the same passthrough input a workflow would use.
-  process.env["INPUT_ENGINE-ENV-PASSTHROUGH"] = "MOCK_CANARY_SCENARIO,MOCK_CANARY_VERSION";
+  process.env["INPUT_ENGINE-ENV-PASSTHROUGH"] =
+    "MOCK_CANARY_SCENARIO,MOCK_CANARY_VERSION,MOCK_CANARY_JUNIT_SCENARIO";
 
   setFailedMock.mockClear();
   errorMock.mockClear();
@@ -528,7 +538,7 @@ describe.skipIf(process.platform === "win32")("Action end-to-end (via mock-canar
     expect(outputs.total).toBe("0");
     expect(outputs["coverage-state"]).toBe("none");
     expect(outputs["engine-version"]).toBe("0.1.0");
-    expect(outputs.report).toBeUndefined();
+    expect(outputs.report).toBe("");
   });
 
   it("many-failures: summary lists all 60 failures even though GitHub truncates annotations at 50", async () => {
@@ -662,7 +672,7 @@ describe.skipIf(process.platform === "win32")("Action end-to-end (via mock-canar
     // No installation happened (no engine version) and no engine ran (no
     // report file) — both are set whenever the engine was reached.
     expect(outputs["engine-version"]).toBe("");
-    expect(outputs.report).toBeUndefined();
+    expect(outputs.report).toBe("");
 
     // The error also reaches the execution-failure annotation and summary.
     expect(errorMock).toHaveBeenCalledTimes(1);
@@ -758,5 +768,161 @@ describe.skipIf(process.platform === "win32")("Action end-to-end (via mock-canar
     // run's summary describes the second run's warning report.
     expect(firstSummary).toContain("✅ **PASS**");
     expect(fs.readFileSync(fixture.summaryPath, "utf8")).toContain("⚠️ **WARNING**");
+  });
+});
+describe.skipIf(process.platform === "win32")("Action end-to-end additions (#896, #897, #898)", () => {
+  let fixture: Fixture;
+
+  afterEach(() => {
+    if (fixture) {
+      fs.rmSync(fixture.workDir, { recursive: true, force: true });
+    }
+    for (const key of ENV_KEYS) delete process.env[key];
+  });
+
+  function installRecordingWrapper(): string {
+    const capturePath = path.join(fixture.workDir, "captured-check.json");
+    const binaryPath = path.join(fixture.workDir, "runner-temp", "stellar-canary-action", "bin", "stellar-canary");
+    const script = `#!/usr/bin/env node
+"use strict";
+const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+if (args[0] === "check") {
+  fs.writeFileSync(${JSON.stringify(capturePath)}, JSON.stringify({ args, env: process.env }));
+}
+const child = spawnSync(process.execPath, [${JSON.stringify(MOCK_CANARY_SOURCE)}, ...args], {
+  stdio: "inherit",
+  env: process.env,
+});
+process.exit(child.status ?? 1);
+`;
+    fs.writeFileSync(binaryPath, script, { mode: 0o755 });
+    return capturePath;
+  }
+
+  it("verification-failed (exit code 6) fails the job and reports a real failure report (#896)", async () => {
+    fixture = setUp("verification-failed");
+    const { run } = await import("../../src/main");
+    await run();
+
+    expect(setFailedMock).toHaveBeenCalled();
+    const outputs = readOutputs(fixture.outputPath);
+    expect(outputs.status).toBe("fail");
+    expect(outputs.failures).toBe("1");
+    expect(outputs.passed).toBe("0");
+    expect(fs.readFileSync(fixture.summaryPath, "utf8")).toContain("NOT READY");
+  });
+
+  it("pass-lockfile keeps a passing lockfile verification result and additive fields (#896)", async () => {
+    fixture = setUp("pass-lockfile");
+    const { run } = await import("../../src/main");
+    await run();
+
+    expect(setFailedMock).not.toHaveBeenCalled();
+    const outputs = readOutputs(fixture.outputPath);
+    expect(outputs.status).toBe("pass");
+    expect(outputs.passed).toBe("1");
+    expect(outputs["coverage-state"]).toBe("full");
+    expect(fs.readFileSync(fixture.summaryPath, "utf8")).toContain("✅ **PASS**");
+    const written = JSON.parse(fs.readFileSync(outputs.report as string, "utf8")) as {
+      lockfile?: { verified?: boolean };
+      results?: Array<{ lockfileVerified?: boolean }>;
+    };
+    expect(written.lockfile?.verified).toBe(true);
+    expect(written.results?.[0]?.lockfileVerified).toBe(true);
+  });
+
+  it("junit-report=true writes the JUnit path on success (#897)", async () => {
+    fixture = setUp("pass");
+    process.env["INPUT_JUNIT-REPORT"] = "true";
+    const { run } = await import("../../src/main");
+    await run();
+
+    expect(setFailedMock).not.toHaveBeenCalled();
+    const outputs = readOutputs(fixture.outputPath);
+    expect(outputs.status).toBe("pass");
+    expect(typeof outputs["junit-report-path"]).toBe("string");
+    expect(fs.existsSync(outputs["junit-report-path"] as string)).toBe(true);
+    expect(warningMock).not.toHaveBeenCalled();
+  });
+
+  it.each(["junit-fail", "junit-empty", "junit-unknown"])(
+    "junit-report=true handles report scenario %s without changing the verdict (#897)",
+    async (junitScenario) => {
+      fixture = setUp("pass");
+      process.env["INPUT_JUNIT-REPORT"] = "true";
+      process.env.MOCK_CANARY_JUNIT_SCENARIO = junitScenario;
+      const { run } = await import("../../src/main");
+      await run();
+
+      expect(setFailedMock).not.toHaveBeenCalled();
+      const outputs = readOutputs(fixture.outputPath);
+      expect(outputs.status).toBe("pass");
+      expect(outputs["junit-report-path"]).toBeUndefined();
+      expect(warningMock.mock.calls.some((call) => String(call[0]).includes("JUnit report not produced"))).toBe(
+        true,
+      );
+    },
+  );
+
+  it("forwards working-directory, passthrough env, and all v0.3.0 inputs (#898)", async () => {
+    fixture = setUp("pass", "0.3.0");
+    const capturePath = installRecordingWrapper();
+    const projectDir = path.join(fixture.workDir, "project");
+    fs.mkdirSync(projectDir);
+    process.env["INPUT_WORKING-DIRECTORY"] = projectDir;
+    process.env["INPUT_FAIL-ON-WARNING"] = "true";
+    process.env["INPUT_OFFLINE"] = "true";
+    process.env["INPUT_NETWORK-PASSPHRASE"] = "Test SDF Network ; September 2015";
+    process.env["INPUT_RPC-MAX-RETRIES"] = "3";
+    process.env["INPUT_RPC-RETRY-DELAY-MS"] = "250";
+    process.env.CUSTOM_ALLOWED = "yes";
+    process.env.CUSTOM_DENIED_TOKEN = "top-secret";
+    process.env["INPUT_ENGINE-ENV-PASSTHROUGH"] =
+      "MOCK_CANARY_SCENARIO,MOCK_CANARY_VERSION,MOCK_CANARY_JUNIT_SCENARIO,CUSTOM_ALLOWED";
+    const { run } = await import("../../src/main");
+    await run();
+
+    expect(setFailedMock).not.toHaveBeenCalled();
+    const captured = JSON.parse(fs.readFileSync(capturePath, "utf8")) as {
+      args: string[];
+      env: Record<string, string>;
+    };
+    expect(captured.args).toContain("--project-root");
+    expect(captured.args[captured.args.indexOf("--project-root") + 1]).toBe(projectDir);
+    expect(captured.args).toContain("--fail-on-warning");
+    expect(captured.args).toContain("--offline");
+    expect(captured.args).toContain("--network-passphrase");
+    expect(captured.args).toContain("Test SDF Network ; September 2015");
+    expect(captured.args).toContain("--rpc-max-retries");
+    expect(captured.args).toContain("3");
+    expect(captured.args).toContain("--rpc-retry-delay-ms");
+    expect(captured.args).toContain("250");
+    expect(captured.env.CUSTOM_ALLOWED).toBe("yes");
+    expect(captured.env.CUSTOM_DENIED_TOKEN).toBeUndefined();
+    expect(captured.env["INPUT_NETWORK-PASSPHRASE"]).toBeUndefined();
+    const summary = fs.readFileSync(fixture.summaryPath, "utf8");
+    expect(summary).not.toContain("Test SDF Network ; September 2015");
+  });
+
+  it("does not forward v0.3.0-only flags to an older engine (#898)", async () => {
+    fixture = setUp("pass", "0.2.0");
+    const capturePath = installRecordingWrapper();
+    process.env["INPUT_FAIL-ON-WARNING"] = "true";
+    process.env["INPUT_OFFLINE"] = "true";
+    process.env["INPUT_NETWORK-PASSPHRASE"] = "Old Engine Passphrase";
+    process.env["INPUT_RPC-MAX-RETRIES"] = "3";
+    process.env["INPUT_RPC-RETRY-DELAY-MS"] = "250";
+    const { run } = await import("../../src/main");
+    await run();
+
+    expect(setFailedMock).not.toHaveBeenCalled();
+    const captured = JSON.parse(fs.readFileSync(capturePath, "utf8")) as { args: string[] };
+    expect(captured.args).not.toContain("--fail-on-warning");
+    expect(captured.args).not.toContain("--offline");
+    expect(captured.args).not.toContain("--network-passphrase");
+    expect(captured.args).not.toContain("--rpc-max-retries");
+    expect(captured.args).not.toContain("--rpc-retry-delay-ms");
   });
 });

@@ -332,10 +332,9 @@ describe("serializeReceipt contract pinning (#365)", () => {
    * the serializer. Pinning the behaviour here makes any future change a
    * deliberate one.
    */
-  it("emits a foreign receiptVersion verbatim rather than validating it", () => {
+  it("rejects a foreign receiptVersion instead of serializing it", () => {
     const future = { ...buildReceipt(report(), TS), receiptVersion: 7 } as unknown as Parameters<typeof serializeReceipt>[0];
-    const json = serializeReceipt(future);
-    expect(JSON.parse(json).receiptVersion).toBe(7);
+    expect(() => serializeReceipt(future)).toThrow(/Unsupported receipt version/);
   });
 
   it("drops keys the receipt model does not define", () => {
@@ -491,5 +490,70 @@ describe("receipt redaction boundary (#364)", () => {
     expect(receipt.engineCommit).toBe("unknown");
     expect(receipt.packDigest).toBe("unknown");
     expect(receipt.engineVersion).toBe("unknown");
+  });
+});
+describe("receipt path redaction hardening (#882)", () => {
+  const withEngineVersion = (value: string) =>
+    ({
+      ...report(),
+      toolVersion: value,
+    }) as CanaryReport;
+
+  it("redacts Windows paths containing spaces, forward-slash drive paths, and UNC paths", () => {
+    const cases = [
+      "C:\\Users\\John Doe\\project\\canary.exe",
+      "C:/Users/runner/work/repo/canary.exe",
+      "\\\\build-server\\share\\runner\\canary.exe",
+    ];
+    for (const value of cases) {
+      const receipt = buildReceipt(withEngineVersion(`cli ${value}`), TS);
+      expect(receipt.engineVersion).toBe("cli [REDACTED]");
+      expect(JSON.stringify(receipt)).not.toContain(value);
+    }
+  });
+
+  it("redacts POSIX paths containing spaces", () => {
+    const receipt = buildReceipt(withEngineVersion("cli /home/runner/my project/work/canary"), TS);
+    expect(receipt.engineVersion).toBe("cli [REDACTED]");
+  });
+
+  it("preserves surrounding diagnostic prose and punctuation", () => {
+    const colon = buildReceipt(withEngineVersion("failed at /home/runner/work/canary: exit 1"), TS);
+    expect(colon.engineVersion).toBe("failed at [REDACTED]: exit 1");
+
+    const period = buildReceipt(withEngineVersion("failed at C:\\Users\\runner\\canary.exe."), TS);
+    expect(period.engineVersion).toBe("failed at [REDACTED].");
+
+    const prose = buildReceipt(withEngineVersion("cannot run C:/runner/app/canary.exe (missing)"), TS);
+    expect(prose.engineVersion).toBe("cannot run [REDACTED] (missing)");
+  });
+});
+
+describe("serializeReceipt validation (#883)", () => {
+  const valid = buildReceipt(report({ targetProtocol: 28, network: { name: "testnet", observedProtocol: 28 } }), TS);
+
+  it("rejects unsupported receipt versions before serialization", () => {
+    expect(() => serializeReceipt({ ...valid, receiptVersion: 2 as typeof RECEIPT_VERSION })).toThrow(/version/i);
+  });
+
+  it.each([NaN, Infinity, -Infinity, 0, -1, 1.5, "28"])(
+    "rejects invalid protocol value %j",
+    (protocol) => {
+      expect(() => serializeReceipt({ ...valid, protocol: protocol as never })).toThrow(/protocol/i);
+    },
+  );
+
+  it.each([NaN, Infinity, -Infinity, 0, -1, 1.5])(
+    "rejects invalid observedProtocol value %j",
+    (observedProtocol) => {
+      expect(() => serializeReceipt({ ...valid, observedProtocol: observedProtocol as never })).toThrow(
+        /observedProtocol/i,
+      );
+    },
+  );
+
+  it("accepts valid protocol values and the unknown sentinel", () => {
+    expect(JSON.parse(serializeReceipt({ ...valid, protocol: 30, observedProtocol: "unknown" })).protocol).toBe(30);
+    expect(JSON.parse(serializeReceipt({ ...valid, observedProtocol: "unknown" })).observedProtocol).toBe("unknown");
   });
 });

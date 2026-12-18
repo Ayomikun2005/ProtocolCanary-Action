@@ -43,7 +43,7 @@
       "rule": "type:network-null",
       "direction": "schema-rejects/action-accepts",
       "description": "Schema's 'type: object' excludes null; Action treats network: null as equivalent to an absent network field, representing an offline run.",
-      "reason": "JSON Schema 'type: object' does not admit null, but the Action deliberately treats an explicit network: null the same as an absent network field — an offline run, never an error.",
+      "reason": "JSON Schema 'type: object' does not admit null, but the Action deliberately treats an explicit network: null the same as an absent network field \u2014 an offline run, never an error.",
       "reference": "https://github.com/StellarCanary/ProtocolCanary-Action/issues/447"
     },
     {
@@ -54,20 +54,6 @@
       "reference": "https://github.com/StellarCanary/ProtocolCanary-Action/issues/447"
     },
     {
-      "rule": "noninteger:results[i].protocol",
-      "direction": "schema-rejects/action-accepts",
-      "description": "Schema requires results[].protocol to be an integer; Action only requires a number because the value is informational and never used in integer arithmetic.",
-      "reason": "The schema requires results[].protocol to be an integer, but the Action's result shape check only requires a number — the value is informational (equals targetProtocol) and is never rendered or compared as an integer by the Action.",
-      "reference": "https://github.com/StellarCanary/ProtocolCanary-Action/issues/447"
-    },
-    {
-      "rule": "min:results[i].protocol",
-      "direction": "schema-rejects/action-accepts",
-      "description": "Schema floors results[].protocol at 1; Action does not enforce this minimum because the field is informational and a value below 1 cannot change a compatibility verdict.",
-      "reason": "The schema floors results[].protocol at 1; the Action only checks it is a number and does not enforce the minimum, for the same reason as the non-integer case.",
-      "reference": "https://github.com/StellarCanary/ProtocolCanary-Action/issues/447"
-    },
-    {
       "rule": "noninteger:results[i].durationMs",
       "direction": "schema-rejects/action-accepts",
       "description": "Schema requires results[].durationMs to be an integer; Action only requires a number because CF-01 marks durationMs as unstable data that must never be compared.",
@@ -75,38 +61,31 @@
       "reference": "https://github.com/StellarCanary/ProtocolCanary-Action/issues/447"
     },
     {
-      "rule": "min:results[i].durationMs",
-      "direction": "schema-rejects/action-accepts",
-      "description": "Schema floors results[].durationMs at 0; Action does not enforce this minimum because a negative duration is bad engine data but not grounds to discard an otherwise valid report.",
-      "reason": "The schema floors results[].durationMs at 0; the Action does not enforce the minimum — a negative duration is bad engine data but not a reason to discard an otherwise valid report.",
-      "reference": "https://github.com/StellarCanary/ProtocolCanary-Action/issues/447"
-    },
-    {
       "rule": "type:results[i].source",
       "direction": "schema-rejects/action-accepts",
-      "description": "Schema types results[].source as a string; Action does not validate source at all — it is read defensively and an unknown value cannot fake compatibility evidence.",
-      "reason": "The schema types results[].source as a string, but the Action's result shape check does not validate source at all — the field is read defensively and unknown values are treated as 'not live', so a wrong-typed value cannot fake compatibility evidence.",
+      "description": "Schema types results[].source as a string; Action does not validate source at all \u2014 it is read defensively and an unknown value cannot fake compatibility evidence.",
+      "reason": "The schema types results[].source as a string, but the Action's result shape check does not validate source at all \u2014 the field is read defensively and unknown values are treated as 'not live', so a wrong-typed value cannot fake compatibility evidence.",
       "reference": "https://github.com/StellarCanary/ProtocolCanary-Action/issues/447"
     },
     {
       "rule": "type:git",
       "direction": "schema-rejects/action-accepts",
-      "description": "Schema types git as an object; Action does not validate git at all — it is provenance context rendered defensively and a malformed value cannot affect a compatibility verdict.",
-      "reason": "The schema types git as an object; the Action does not validate git at all — it is provenance context rendered defensively, so a malformed value is never a reason to discard a compatibility result.",
+      "description": "Schema types git as an object; Action does not validate git at all \u2014 it is provenance context rendered defensively and a malformed value cannot affect a compatibility verdict.",
+      "reason": "The schema types git as an object; the Action does not validate git at all \u2014 it is provenance context rendered defensively, so a malformed value is never a reason to discard a compatibility result.",
       "reference": "https://github.com/StellarCanary/ProtocolCanary-Action/issues/447"
     },
     {
       "rule": "type:verbose",
       "direction": "schema-rejects/action-accepts",
-      "description": "Schema types verbose as a boolean; Action does not read the field at all — it is informational metadata with no effect on any verdict.",
-      "reason": "The schema types verbose as a boolean; the Action does not validate the field — it is informational metadata the Action never reads.",
+      "description": "Schema types verbose as a boolean; Action does not read the field at all \u2014 it is informational metadata with no effect on any verdict.",
+      "reason": "The schema types verbose as a boolean; the Action does not validate the field \u2014 it is informational metadata the Action never reads.",
       "reference": "https://github.com/StellarCanary/ProtocolCanary-Action/issues/447"
     },
     {
       "rule": "del:run.toolBuildCommit",
       "direction": "schema-rejects/action-accepts",
-      "description": "Schema requires run.toolBuildCommit when run is present; Action does not validate the run object — engine build provenance is passed through defensively and never used for a verdict.",
-      "reason": "The schema requires run.toolBuildCommit when run is present; the Action does not validate the run object — engine build provenance is copied through to the Execution Receipt defensively, never used for a verdict.",
+      "description": "Schema requires run.toolBuildCommit when run is present; Action does not validate the run object \u2014 engine build provenance is passed through defensively and never used for a verdict.",
+      "reason": "The schema requires run.toolBuildCommit when run is present; the Action does not validate the run object \u2014 engine build provenance is copied through to the Execution Receipt defensively, never used for a verdict.",
       "reference": "https://github.com/StellarCanary/ProtocolCanary-Action/issues/447"
     },
     {
@@ -134,28 +113,28 @@
       "rule": "probe:duplicate-identity",
       "direction": "schema-accepts/action-rejects",
       "description": "Schema has no uniqueness constraint over results; Action rejects a report where two results share a (surface, identity) pair per CF-01 section 4 to prevent a duplicated passing result masking a failure.",
-      "reason": "The schema has no uniqueness constraint over results; the Action rejects a report where two results share a (surface, identity) pair, per CF-01 section 4 — a duplicated passing result could otherwise mask a failure.",
+      "reason": "The schema has no uniqueness constraint over results; the Action rejects a report where two results share a (surface, identity) pair, per CF-01 section 4 \u2014 a duplicated passing result could otherwise mask a failure.",
       "reference": "https://github.com/StellarCanary/ProtocolCanary-Action/issues/431"
     },
     {
       "rule": "probe:empty-tool-version",
       "direction": "schema-accepts/action-rejects",
       "description": "Schema admits an empty toolVersion string; Action requires it non-empty because an empty version is a broken engine build marker displayed in annotations and receipts.",
-      "reason": "The schema admits an empty toolVersion string; the Action requires it to be non-empty — an empty version is a broken engine build marker, and the field is displayed in annotations and receipts.",
+      "reason": "The schema admits an empty toolVersion string; the Action requires it to be non-empty \u2014 an empty version is a broken engine build marker, and the field is displayed in annotations and receipts.",
       "reference": "https://github.com/StellarCanary/ProtocolCanary-Action/issues/431"
     },
     {
       "rule": "probe:empty-project-name",
       "direction": "schema-accepts/action-rejects",
       "description": "Schema admits an empty project.name; Action requires it non-empty because the name is rendered in the job summary and annotation text where an empty value would produce misleading output.",
-      "reason": "The schema admits an empty project.name; the Action requires it non-empty — the name is rendered in the job summary and annotation text, where an empty value would silently produce misleading output.",
+      "reason": "The schema admits an empty project.name; the Action requires it non-empty \u2014 the name is rendered in the job summary and annotation text, where an empty value would silently produce misleading output.",
       "reference": "https://github.com/StellarCanary/ProtocolCanary-Action/issues/431"
     },
     {
       "rule": "probe:empty-network-name",
       "direction": "schema-accepts/action-rejects",
       "description": "Schema admits an empty network.name string; Action requires it non-empty because an empty network name would render as a blank identity in annotations while implying a live run was performed.",
-      "reason": "The schema admits an empty network.name string; the Action requires it non-empty — an empty network name would render as a blank identity in annotations while implying a live run was performed.",
+      "reason": "The schema admits an empty network.name string; the Action requires it non-empty \u2014 an empty network name would render as a blank identity in annotations while implying a live run was performed.",
       "reference": "https://github.com/StellarCanary/ProtocolCanary-Action/issues/431"
     }
   ]

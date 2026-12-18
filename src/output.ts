@@ -58,7 +58,10 @@ function validateProject(project: unknown, fieldPath: string): { readonly name: 
 /**
  * Validates the network object if present.
  */
-function validateNetwork(network: unknown, fieldPath: string): { readonly name: string; readonly observedProtocol?: number } | undefined {
+function validateNetwork(
+  network: unknown,
+  fieldPath: string,
+): { readonly name: string; readonly observedProtocol?: number; readonly error?: string } | undefined {
   if (network === undefined || network === null) {
     return undefined;
   }
@@ -74,7 +77,12 @@ function validateNetwork(network: unknown, fieldPath: string): { readonly name: 
   if (n.error !== undefined && typeof n.error !== "string") {
     throw new InvalidReportError(`Canary's JSON output has an invalid "${fieldPath}.error" field: expected a string.`);
   }
-  return observedProtocol !== undefined ? { name, observedProtocol } : { name };
+  const error = n.error as string | undefined;
+  return {
+    name,
+    ...(observedProtocol !== undefined ? { observedProtocol } : {}),
+    ...(error !== undefined ? { error } : {}),
+  };
 }
 
 /**
@@ -264,7 +272,7 @@ export interface CanaryCounts {
  * with null fields standing in for an engine that did not record it. Unknown
  * properties are preserved at runtime although they are not modeled here.
  * `network` and `run` are optional in the schema, and the Action models only
- * part of `network` (not `error`) and none of `run` or `verbose`.
+ * part of `network` (including the optional `error`) and none of `run` or `verbose`.
  */
 export interface CanaryReport {
   /** Required. Always `1`; any other version is rejected by `parseReport`. */
@@ -282,10 +290,9 @@ export interface CanaryReport {
   /**
    * Optional. Live network identity, present only when a live surface ran;
    * absence marks an offline run. `observedProtocol` is absent when the live
-   * call failed. The schema `network.error` string is validated but not
-   * kept in this type.
+   * call failed. The optional `error` string is preserved when valid.
    */
-  readonly network?: { readonly name: string; readonly observedProtocol?: number };
+  readonly network?: { readonly name: string; readonly observedProtocol?: number; readonly error?: string };
   /** Required. Overall outcome of the run. */
   readonly status: OverallStatus;
   /** Required in the schema; derived by the parser when an older engine omits it. */
@@ -346,6 +353,9 @@ function resultShapeError(entry: unknown): string | undefined {
   if (typeof result.protocol !== "number") {
     return "missing or non-numeric \"protocol\"";
   }
+  if (!Number.isInteger(result.protocol) || result.protocol < 1) {
+    return 'invalid "protocol" (expected a positive integer)';
+  }
   if (typeof result.surface !== "string" || !SURFACES.includes(result.surface)) {
     return `invalid \"surface\" (expected one of ${SURFACES.map((s) => `"${s}"`).join(", ")})`;
   }
@@ -360,6 +370,9 @@ function resultShapeError(entry: unknown): string | undefined {
   }
   if (typeof result.durationMs !== "number") {
     return 'missing or non-numeric "durationMs"';
+  }
+  if (!Number.isFinite(result.durationMs) || result.durationMs < 0) {
+    return 'invalid "durationMs" (expected a finite non-negative number)';
   }
   if (typeof result.fixtureId !== "string" && result.fixtureId !== null) {
     return 'non-string, non-null "fixtureId"';
@@ -536,7 +549,12 @@ export function parseReport(stdout: string): CanaryReport {
   if (rawCounts === undefined) {
     counts = deriveCounts(results, skipped);
   } else if (rawCounts.skipped === undefined) {
-    counts = { ...rawCounts, skipped: skipped?.length ?? 0 };
+    counts = validateCounts(
+      { ...rawCounts, skipped: skipped?.length ?? 0 },
+      results,
+      skipped,
+      "counts",
+    );
   } else {
     counts = validateCounts(rawCounts, results, skipped, "counts");
   }

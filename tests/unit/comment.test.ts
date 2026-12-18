@@ -138,3 +138,21 @@ describe("PR comments", () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("comment hardening (#858, #859)", () => {
+  it.each(["owner/repo/extra", " owner/repo", "owner/repo ", "owner /repo", "owner/repo\t", "/repo", "owner/"])(
+    "rejects malformed repository slug %j",
+    async (repository) => {
+      const request = vi.fn();
+      await postPullRequestComment("summary", "token", { ...context, repository }, request);
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
+  it("passes an abort timeout signal to both comment requests", async () => {
+    const request = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => [] }).mockResolvedValueOnce({ ok: true });
+    await postPullRequestComment("summary", "token", context, request);
+    expect(request.mock.calls[0]![1]!.signal).toBeInstanceOf(AbortSignal);
+    expect(request.mock.calls[1]![1]!.signal).toBeInstanceOf(AbortSignal);
+  });
+});

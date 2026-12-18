@@ -22,7 +22,12 @@ vi.mock("@actions/core", async (importOriginal) => {
 });
 
 import { ConfigNotFoundError, InvalidInputError } from "../../src/errors";
-import { getInputs, parseScopedFilter, validateFixturesDir } from "../../src/inputs";
+import {
+  getInputs,
+  parseEngineEnvPassthrough,
+  parseScopedFilter,
+  validateFixturesDir,
+} from "../../src/inputs";
 import { buildCheckArgs } from "../../src/runner";
 
 const INPUT_KEYS = [
@@ -317,16 +322,11 @@ describe("getInputs", () => {
     expect(getInputs().rpcUrl).toBe("http://127.0.0.1:8000/soroban/rpc");
   });
 
-  it("rejects plain http for the IPv6 loopback [::1]", () => {
-    // Pins the current contract of isLocalHttp: the plain-http exemption
-    // matches only the literal hostnames "localhost" and "127.0.0.1", so
-    // the IPv6 loopback representation of the same machine is rejected even
-    // though it is a common way local Soroban RPC endpoints are addressed.
-    // This documents a known limitation rather than a regression; if IPv6
-    // loopback support is added intentionally later, update this test
-    // alongside that change.
+  it("accepts plain http for the IPv6 loopback [::1]", () => {
+    // The plain-http exemption covers localhost, 127.0.0.1 and the IPv6
+    // loopback [::1], which are all local development endpoints.
     process.env["INPUT_RPC-URL"] = "http://[::1]:8000/soroban/rpc";
-    expect(() => getInputs()).toThrow(InvalidInputError);
+    expect(getInputs().rpcUrl).toBe("http://[::1]:8000/soroban/rpc");
   });
 
   it("rejects plain http for a non-local host", () => {
@@ -1237,11 +1237,11 @@ describe("validateFixturesDir (#400)", () => {
     });
 
     it("masks query parameter values", () => {
-      process.env["INPUT_RPC-URL"] = "https://example.com/soroban/rpc?apikey=secret123&token=abc";
+      process.env["INPUT_RPC-URL"] = "https://example.com/soroban/rpc?apikey=secret123&token=abcd";
       getInputs();
       expect(setSecretMock).toHaveBeenCalledWith("secret123");
-      expect(setSecretMock).toHaveBeenCalledWith("abc");
-      expect(setSecretMock).toHaveBeenCalledWith("https://example.com/soroban/rpc?apikey=secret123&token=abc");
+      expect(setSecretMock).toHaveBeenCalledWith("abcd");
+      expect(setSecretMock).toHaveBeenCalledWith("https://example.com/soroban/rpc?apikey=secret123&token=abcd");
     });
 
     it("masks URL fragment", () => {
@@ -1329,13 +1329,13 @@ describe("rejected rpc-url values never echo credentials (#510)", () => {
     expect(message).toContain("rpc.example.org");
     expect(message).toContain("/v1");
     expect(message).toContain("[REDACTED]");
-    expect(message).toContain("Must be an https:// URL (plain http:// is only accepted for localhost/127.0.0.1).");
+    expect(message).toContain("Must be an https:// URL (plain http:// is only accepted for localhost/127.0.0.1/[::1]).");
   });
 
   it("keeps the exact message shape for a rejected URL that carries no credentials", () => {
     expect(rejectionMessage("http://example.com/rpc")).toBe(
       'Invalid "rpc-url" input: http://example.com/rpc. Must be an https:// URL ' +
-        "(plain http:// is only accepted for localhost/127.0.0.1).",
+        "(plain http:// is only accepted for localhost/127.0.0.1/[::1]).",
     );
   });
 
@@ -1593,3 +1593,177 @@ describe("boolean inputs validation (#654)", () => {
   });
 });
 
+describe("maskRpcUrlSecrets percent-encoded query values (#894)", () => {
+  beforeEach(clearInputs);
+  afterEach(clearInputs);
+
+  it("handles a value that decodes to a trailing percent sign without throwing", () => {
+    process.env["INPUT_RPC-URL"] = "https://example.com/soroban/rpc?q=100%25";
+    expect(() => getInputs()).not.toThrow();
+    expect(setSecretMock).toHaveBeenCalledWith("100%");
+    expect(setSecretMock).toHaveBeenCalledWith("https://example.com/soroban/rpc?q=100%25");
+  });
+
+  it("does not double-decode percent-encoded values", () => {
+    process.env["INPUT_RPC-URL"] = "https://example.com/soroban/rpc?q=100%2525";
+    getInputs();
+    expect(setSecretMock).toHaveBeenCalledWith("100%25");
+    expect(setSecretMock).not.toHaveBeenCalledWith("100%");
+  });
+});
+
+describe("validateFixturesDir base directory (#790)", () => {
+  it("resolves a relative fixtures dir against the configured working directory", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "canary-fixtures-base-"));
+    try {
+      const project = path.join(root, "project");
+      const fixtures = path.join(project, "fixtures");
+      fs.mkdirSync(fixtures, { recursive: true });
+      expect(validateFixturesDir("fixtures", false, project)).toBe(fixtures);
+      expect(validateFixturesDir(path.join(project, "fixtures"), false, root)).toBe(fixtures);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reports the missing directory resolved against the working directory", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "canary-fixtures-base-missing-"));
+    try {
+      expect(() => validateFixturesDir("missing", false, root)).toThrow(path.join(root, "missing"));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("maskRpcUrlSecrets hardening (#866)", () => {
+  beforeEach(clearInputs);
+  afterEach(clearInputs);
+
+  it("does not throw on query values containing encoded percent characters", () => {
+    process.env["INPUT_RPC-URL"] = "https://example.com/rpc?key=100%25done";
+    expect(() => getInputs()).not.toThrow();
+    expect(setSecretMock).toHaveBeenCalledWith("100%done");
+  });
+
+  it("handles malformed percent-encoding in userinfo without crashing", () => {
+    process.env["INPUT_RPC-URL"] = "https://us%ZZer:pa%ZZss@example.com/rpc";
+    expect(() => getInputs()).not.toThrow();
+    expect(setSecretMock).toHaveBeenCalledWith("us%ZZer");
+    expect(setSecretMock).toHaveBeenCalledWith("pa%ZZss");
+  });
+
+  it("decodes encoded userinfo before masking and skips trivially short values", () => {
+    process.env["INPUT_RPC-URL"] = "https://al%69ce:p%40ssword@example.com/rpc?x=abc&y=abcd";
+    getInputs();
+    expect(setSecretMock).toHaveBeenCalledWith("alice");
+    expect(setSecretMock).toHaveBeenCalledWith("p@ssword");
+    expect(setSecretMock).toHaveBeenCalledWith("abcd");
+    expect(setSecretMock).not.toHaveBeenCalledWith("abc");
+    expect(setSecretMock).toHaveBeenCalledWith(
+      "https://al%69ce:p%40ssword@example.com/rpc?x=abc&y=abcd",
+    );
+  });
+
+  it("skips short query and fragment values but still masks the full URL", () => {
+    process.env["INPUT_RPC-URL"] = "https://example.com/rpc?key=abc#xy";
+    getInputs();
+    expect(setSecretMock).not.toHaveBeenCalledWith("abc");
+    expect(setSecretMock).not.toHaveBeenCalledWith("xy");
+    expect(setSecretMock).toHaveBeenCalledWith("https://example.com/rpc?key=abc#xy");
+  });
+});
+
+describe("parseEngineEnvPassthrough platform casing (#867)", () => {
+  function withPlatform<T>(platform: NodeJS.Platform, fn: () => T): T {
+    const original = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", {
+      value: platform,
+      configurable: true,
+      enumerable: true,
+      writable: false,
+    });
+    try {
+      return fn();
+    } finally {
+      if (original !== undefined) {
+        Object.defineProperty(process, "platform", original);
+      }
+    }
+  }
+
+  it("rejects case-variant duplicate names on win32", () => {
+    withPlatform("win32", () => {
+      expect(() => parseEngineEnvPassthrough("FOO,foo")).toThrow(InvalidInputError);
+      expect(() => parseEngineEnvPassthrough("Path,PATH")).toThrow(/listed more than once/);
+    });
+  });
+
+  it("preserves the first accepted spelling on win32", () => {
+    withPlatform("win32", () => {
+      expect(parseEngineEnvPassthrough("Foo,bar")).toEqual(["Foo", "bar"]);
+    });
+  });
+
+  it("keeps duplicate detection case-sensitive on non-Windows platforms", () => {
+    withPlatform("linux", () => {
+      expect(parseEngineEnvPassthrough("FOO,foo")).toEqual(["FOO", "foo"]);
+    });
+  });
+});
+
+describe("fixtures-dir and network input normalization (#868)", () => {
+  beforeEach(clearInputs);
+  afterEach(clearInputs);
+
+  it("falls back to fixtures when fixtures-dir is empty or whitespace-only", () => {
+    process.env["INPUT_FIXTURES-DIR"] = "";
+    expect(getInputs().fixturesDir).toBe("fixtures");
+    process.env["INPUT_FIXTURES-DIR"] = "   \t  ";
+    expect(getInputs().fixturesDir).toBe("fixtures");
+  });
+
+  it("preserves a valid explicit fixtures-dir and network value", () => {
+    process.env["INPUT_FIXTURES-DIR"] = "  ./my-fixtures  ";
+    process.env.INPUT_NETWORK = " testnet ";
+    const inputs = getInputs();
+    expect(inputs.fixturesDir).toBe("./my-fixtures");
+    expect(inputs.network).toBe("testnet");
+  });
+
+  it.each(["\u0001", "\n", "\r", "\u007f", "\u0085"])(
+    "rejects control characters in fixtures-dir (%j)",
+    (control) => {
+      process.env["INPUT_FIXTURES-DIR"] = `fixtures${control}dir`;
+      expect(() => getInputs()).toThrow(InvalidInputError);
+    },
+  );
+
+  it.each(["\u0001", "\n", "\r", "\u007f", "\u0085"])(
+    "rejects control characters in network (%j)",
+    (control) => {
+      process.env.INPUT_NETWORK = `test${control}net`;
+      expect(() => getInputs()).toThrow(InvalidInputError);
+    },
+  );
+});
+
+describe("parseRpcUrl raw control characters and IPv6 loopback (#869)", () => {
+  beforeEach(clearInputs);
+  afterEach(clearInputs);
+
+  it.each(["\r", "\n", "\t"])("rejects raw %j before URL parsing", (control) => {
+    process.env["INPUT_RPC-URL"] = `https://example.com/rpc${control}path`;
+    expect(() => getInputs()).toThrow(/control characters/);
+  });
+
+  it("accepts plain http for the IPv6 loopback [::1]", () => {
+    process.env["INPUT_RPC-URL"] = "http://[::1]:8000/soroban/rpc";
+    expect(getInputs().rpcUrl).toBe("http://[::1]:8000/soroban/rpc");
+  });
+
+  it("still rejects plain http for non-local hosts", () => {
+    process.env["INPUT_RPC-URL"] = "http://example.com/rpc";
+    expect(() => getInputs()).toThrow(/Must be an https:\/\/ URL/);
+  });
+});

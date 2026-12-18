@@ -182,10 +182,11 @@ export function maskRpcUrl(url: string): string {
       return redactSecrets(url); // No URL parts to mask, but still redact secret shapes
     }
 
-    const schemeEnd = url.indexOf("://") + 3;
-    if (schemeEnd === 3) {
+    const schemeDelimiter = url.indexOf("://");
+    if (schemeDelimiter === -1) {
       return redactSecrets(url); // Not a valid URL format
     }
+    const schemeEnd = schemeDelimiter + 3;
 
     const remainder = url.slice(schemeEnd);
     const queryStart = remainder.indexOf("?");
@@ -207,7 +208,7 @@ export function maskRpcUrl(url: string): string {
     const safeAuthority = at === -1 ? authority : `[REDACTED]@${authority.slice(at + 1)}`;
 
     // Mask query and fragment
-    const safeSuffix = hasSuffix ? "?[REDACTED]" : "";
+    const safeSuffix = hasSuffix ? "[REDACTED]" : "";
 
     return redactSecrets(`${url.slice(0, schemeEnd)}${safeAuthority}${path}${safeSuffix}`);
   } catch {
