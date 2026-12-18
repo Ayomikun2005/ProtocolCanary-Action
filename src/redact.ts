@@ -67,6 +67,7 @@ function escapeRegExp(value: string): string {
  */
 function redactSensitiveEnvironmentValues(text: string): string {
   let redacted = text;
+  const candidates = new Set<string>();
   for (const [name, value] of Object.entries(process.env)) {
     if (!SENSITIVE_ENV_NAME.test(name) || value === undefined) {
       continue;
@@ -75,12 +76,11 @@ function redactSensitiveEnvironmentValues(text: string): string {
     if (trimmed.length < MIN_ENV_VALUE_LENGTH || trimmed === REDACTED) {
       continue;
     }
-    redacted = redacted.replace(new RegExp(escapeRegExp(trimmed), "g"), REDACTED);
-    // Also mask the untrimmed value when surrounding whitespace makes it a
-    // different (but still copyable) string.
-    if (trimmed !== value) {
-      redacted = redacted.replace(new RegExp(escapeRegExp(value), "g"), REDACTED);
-    }
+    candidates.add(trimmed);
+  }
+  const ordered = [...candidates].sort((a, b) => b.length - a.length || a.localeCompare(b));
+  for (const value of ordered) {
+    redacted = redacted.replace(new RegExp(escapeRegExp(value), "g"), REDACTED);
   }
   return redacted;
 }

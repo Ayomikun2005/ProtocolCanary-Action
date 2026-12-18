@@ -112,10 +112,14 @@ Two maintained example workflows cover that pattern
 - [`matrix-aggregation.yml`](.github/workflows/examples/matrix-aggregation.yml)
   adds an `aggregate` job that runs with `if: always()`, downloads every
   `report-*` artifact without merging them, and renders one consolidated
-  Markdown table into the GitHub job summary. A target whose report never
-  arrived is highlighted as **missing** in the table instead of crashing the
-  aggregation, so a partially-failed matrix still produces a single clear
-  overview.
+  Markdown table into the GitHub job summary. The structured JSON report is
+  the authoritative source for each leg; the leg status text file is used only
+  as an explicit fallback when no JSON report exists, and missing, malformed,
+  or incomplete reports are shown as missing/invalid/incomplete rather than a
+  pass. A target whose report never arrived is highlighted as **missing** in
+  the table instead of crashing the aggregation, so a partially-failed matrix
+  still produces a single clear overview. Both example workflows set
+  `persist-credentials: false` on checkout because they do not push.
 
 Both files live under `.github/workflows/examples/`, which GitHub does not
 execute — copy them into your own `.github/workflows/` and replace the
@@ -156,7 +160,7 @@ jobs:
 | `rpc-url` | Stellar RPC endpoint (`--rpc-url`). Must be `https://`, or `http://localhost`/`127.0.0.1` for local development. | (none) |
 | `rpc-max-retries` | Maximum retries after a failed RPC request (`--rpc-max-retries`). `0` disables retries; accepted range is 0 to 4294967295. Minimum engine version **0.3.0**: with an older `version` the flag is not forwarded and a note names the input and the required version. | Engine default (3) |
 | `rpc-retry-delay-ms` | Linear-backoff base delay between RPC retries (`--rpc-retry-delay-ms`), in milliseconds; accepted range is 0 to 9007199254740991. Minimum engine version **0.3.0**: with an older `version` the flag is not forwarded and a note names the input and the required version. | Engine default (500) |
-| `fixtures-dir` | Path to a directory of fixtures, e.g. a checkout of `ProtocolCanary-Fixtures` (`--fixtures-dir`). Resolved against the job's working directory and validated **before** the engine version is resolved or installed: it must name an existing directory. A missing directory fails the run immediately with an error naming `fixtures-dir` and the resolved absolute path; with `allow-empty: true` a missing directory only warns (naming the input and path) and the run continues; a path that exists but is not a directory (e.g. a regular file) is always rejected, even with `allow-empty: true`. | `fixtures` |
+| `fixtures-dir` | Path to a directory of fixtures, e.g. a checkout of `ProtocolCanary-Fixtures` (`--fixtures-dir`). Relative paths are resolved against `working-directory` and validated **before** the engine version is resolved or installed: it must name an existing directory. A missing directory fails the run immediately with an error naming `fixtures-dir` and the resolved absolute path; with `allow-empty: true` a missing directory only warns (naming the input and path) and the run continues; a path that exists but is not a directory (e.g. a regular file) is always rejected, even with `allow-empty: true`. | `fixtures` |
 | `fixture` | Run only the fixture with this exact id (`--fixture=<id>`) — the usual way to reproduce one failing check in CI. Empty/whitespace means unset; must not contain control characters (no other restrictions — the value is passed as one `--flag=value` argument, so an id beginning with `-` is safe). **Requires an engine release whose `check` accepts `--fixture`:** while no released Protocol-Canary supports it (today's state), setting this fails the run *before* install/run, naming the input and resolved `version` — the Action never silently runs the whole suite instead. | (none) |
 | `surface` | Run only fixtures of this surface (`--surface=`): exactly `xdr`, `rpc`, or `soroban` (lower case, as the engine accepts); anything else fails with an input error naming the accepted values. Same pre-run engine gate as `fixture`: rather than checking every surface, the Action fails before installing or running. | (none) |
 | `cache-dir` | Directory for cached fixture results (`--cache-dir=`), forwarded to the engine **unchanged**: a relative path is resolved by the *engine* against `--project-root` when one is given — not against `GITHUB_WORKSPACE`, `fixtures-dir`, or a future `working-directory` input (#348). Missing directories are created by the engine; a path that is an existing file is rejected by the engine; it may be combined with the engine's cache-disabling flag (the engine accepts both; this Action forwards it through the `no-cache` input). Empty/whitespace means unset; control characters are rejected. Same pre-run engine gate as `fixture`: an unsupported engine fails the run rather than caching results somewhere you did not ask for. | (none) |
@@ -164,7 +168,7 @@ jobs:
 | `upload-report` | Upload the JSON report as a workflow artifact. | `true` |
 | `report-retention-days` | Duration in days (integer 1 to 90) to retain uploaded artifacts (JSON report and Execution Receipt). If omitted, the repository's default retention is used. | (repository default) |
 | `annotations` | Emit GitHub annotations for failures/warnings/errors. | `true` |
-| `diagnostics` | Opt in to a best-effort redacted diagnostics log bundle when Canary cannot produce a usable report. Strictly opt-in: the artifact is downloadable by anyone who can read the repository, and the process environment is never included. | `false` |
+| `diagnostics` | Opt in to a best-effort redacted diagnostics bundle when Canary cannot produce a usable report (for example an install failure, timeout, or unparseable output). Eligible failures write `stellar-canary-diagnostics-<random>.json` to the runner temp directory, set `diagnostics-path` / `diagnostics-artifact-name`, and upload it as an auxiliary artifact (retention follows `report-retention-days`). The bundle redacts known credentials, never includes the process environment, and its creation/upload failure never replaces the original execution failure. Strictly opt-in: the artifact is downloadable by anyone who can read the repository. | `false` |
 | `allow-empty` | Let a run that executes no checks pass (`--allow-empty`). Only meaningful with `version: 0.2.0` or newer, which fail such a run by default; older versions already pass it, so the flag is not forwarded to them. | `false` |
 | `rpc-timeout-seconds` | RPC request timeout in seconds (`--rpc-timeout`), a positive integer from 1 to 600. Minimum engine version **0.2.0**: with an older `version` the flag is not forwarded and a note is logged. | engine default (10) |
 | `max-concurrency` | Maximum concurrent live RPC/Soroban requests (`--max-concurrency`), a positive integer from 1 to 64. Minimum engine version **0.2.0**: with an older `version` the flag is not forwarded and a note is logged. | engine default (4) |

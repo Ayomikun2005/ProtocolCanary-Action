@@ -315,7 +315,6 @@ describe("githubFetch", () => {
     });
   });
 });
-
 describe("githubFetch token and URL message hardening (#863)", () => {
   it("does not send an Authorization header for empty, whitespace, or control-char tokens", async () => {
     for (const token of ["", "   ", "bad\ntoken", "bad\u0000token"]) {
@@ -338,5 +337,25 @@ describe("githubFetch token and URL message hardening (#863)", () => {
     const error = await githubFetch("https://api.github.com/repos/o/r?token=supersecret").catch((e) => e);
     expect(error).toBeInstanceOf(GitHubRequestError);
     expect(String(error)).not.toContain("supersecret");
+  });
+});
+
+describe("githubFetch synchronous https.get throw (#864)", () => {
+  it("normalizes a synchronous TypeError into GitHubRequestError after retries", async () => {
+    vi.useFakeTimers();
+    vi.mocked(https.get).mockImplementation(() => {
+      throw new TypeError("synchronous bad options");
+    });
+
+    const pending = githubFetch(API_URL).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(250);
+    await vi.advanceTimersByTimeAsync(500);
+    const error = await pending;
+
+    expect(error).toBeInstanceOf(GitHubRequestError);
+    expect(error).toMatchObject({ kind: "network" });
+    expect((error as GitHubRequestError).message).toContain("synchronous bad options");
+    expect((error as GitHubRequestError).message).toContain("network error fetching");
+    expect(vi.mocked(https.get)).toHaveBeenCalledTimes(3);
   });
 });

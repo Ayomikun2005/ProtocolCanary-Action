@@ -215,6 +215,108 @@ function normalizedCommit(value) {
     : null;
 }
 
+function parseProtocolValue(value) {
+  if (value === undefined || value === null || String(value).trim() === "") {
+    return { protocol: 28, error: null };
+  }
+  const text = String(value).trim();
+  if (text === "28" || text === "30") {
+    return { protocol: Number(text), error: null };
+  }
+  return { protocol: 28, error: `Unsupported protocol ${JSON.stringify(text)}; expected 28 or 30.` };
+}
+
+function readWrapperFacts(evidenceDir, env, protocol) {
+  let names = [];
+  try {
+    names = readdirSync(evidenceDir).filter((name) => name.startsWith("wrapper-"));
+  } catch {
+    names = [];
+  }
+  const outcomeRaw = env.WRAPPER_OUTCOME;
+  if ((outcomeRaw === undefined || outcomeRaw === "") && names.length === 0) {
+    return null;
+  }
+  const outcome = normalizedStepOutcome(outcomeRaw ?? "unknown");
+  const exitCode = parseExitCode(path.join(evidenceDir, "wrapper-exit-code.txt"));
+  const parsed = parseCliReport(path.join(evidenceDir, "wrapper-report.json"));
+  const report = parsed.report;
+  const statusOutput = readText(path.join(evidenceDir, "wrapper-status.txt")).trim();
+  const summaryText = readText(path.join(evidenceDir, "wrapper-summary.md"));
+  const diagnostic = firstDiagnostic(report, readText(path.join(evidenceDir, "wrapper-stderr.txt")));
+  let evidenceError = parsed.error ?? null;
+  if (!evidenceError && report && report.targetProtocol !== protocol) {
+    evidenceError = `The Action-wrapper report targetProtocol ${report.targetProtocol} does not match the requested protocol ${protocol}.`;
+  }
+  if (!evidenceError && !report) {
+    evidenceError = "The Action-wrapper report is missing or unreadable.";
+  }
+  if (!evidenceError && statusOutput === "") {
+    evidenceError = "The Action-wrapper status output is missing.";
+  }
+  if (!evidenceError && report && statusOutput !== report.status) {
+    evidenceError = `The Action-wrapper status output ${JSON.stringify(statusOutput)} does not match its report status ${JSON.stringify(report.status)}.`;
+  }
+  return {
+    outcome,
+    exitCode,
+    evidenceError,
+    reportStatus: report?.status ?? null,
+    statusOutput,
+    passed: report?.counts.passed ?? null,
+    failures: report?.counts.failed ?? null,
+    warnings: report?.counts.warnings ?? null,
+    errors: report?.counts.errors ?? null,
+    total: report?.counts.total ?? null,
+    targetProtocol: report?.targetProtocol ?? null,
+    firstDiagnostic: diagnostic,
+    ranNoChecks: report !== undefined && report.counts.total === 0,
+    summaryWritten: summaryText.trim().length > 0,
+  };
+}
+
+function classifyWrapperCell(facts, expectations) {
+  const wrapper = facts.wrapper;
+  const infra = (reason) => ({
+    classification: "infrastructure",
+    reason: `Action-wrapper: ${reason}`,
+    evidence: facts.runUrl,
+  });
+  if (!isObject(wrapper)) return infra("evidence is missing or malformed.");
+  if (wrapper.outcome !== "success") return infra(`step ended with ${wrapper.outcome}.`);
+  if (wrapper.evidenceError) return infra(`evidence is incomplete: ${wrapper.evidenceError}`);
+  if (wrapper.exitCode === null) return infra("exit code is missing or malformed.");
+  if (!wrapper.summaryWritten) return infra("job summary was not written.");
+  if (!CHECK_STATUSES.has(wrapper.reportStatus)) return infra("report status is missing or invalid.");
+  for (const field of ["passed", "failures", "warnings", "errors", "total"]) {
+    if (!validCount(wrapper[field])) return infra(`invalid ${field} count.`);
+  }
+  if (wrapper.reportStatus === "pass" && wrapper.exitCode !== 0) {
+    return infra(`exited with code ${wrapper.exitCode} despite a pass report.`);
+  }
+  const synthetic = {
+    ...facts,
+    checkOutcome: "completed",
+    checkExitCode: wrapper.exitCode,
+    actionStatus: wrapper.reportStatus,
+    passed: wrapper.passed,
+    failures: wrapper.failures,
+    warnings: wrapper.warnings,
+    errors: wrapper.errors,
+    total: wrapper.total,
+    firstDiagnostic: wrapper.firstDiagnostic,
+    ranNoChecks: wrapper.ranNoChecks,
+    evidenceError: null,
+    cliFailureKind: null,
+  };
+  const classified = classifyCell(synthetic, expectations);
+  return {
+    classification: classified.classification,
+    reason: `Action-wrapper: ${classified.reason}`,
+    evidence: classified.evidence,
+  };
+}
+
 function readEvidenceFiles(directory) {
   try {
     return readdirSync(directory, { withFileTypes: true })
@@ -235,6 +337,7 @@ export function createCellFacts({ env = process.env, evidenceDir }) {
   const exitCode = parseExitCode(path.join(evidenceDir, "exit-code.txt"));
   const parsed = parseCliReport(reportPath);
   const report = parsed.report;
+  const protocolInfo = parseProtocolValue(env.PROTOCOL);
   const diagnostic = firstDiagnostic(report, stderr);
   const checkStepOutcome = env.CHECK_OUTCOME ?? "unknown";
   let checkOutcome = "unknown";
@@ -249,6 +352,7 @@ export function createCellFacts({ env = process.env, evidenceDir }) {
   const facts = {
     schemaVersion: 1,
     cellId: env.CELL_ID ?? "",
+    protocol: protocolInfo.protocol,
     engineRef: env.ENGINE_REF ?? "",
     packRef: env.PACK_REF ?? "",
     engineCommit: normalizedCommit(env.ENGINE_COMMIT),
@@ -271,10 +375,14 @@ export function createCellFacts({ env = process.env, evidenceDir }) {
     replayedCount: report?.results.filter((result) => result.source === "cache").length ?? null,
     firstDiagnostic: diagnostic,
     ranNoChecks: report !== undefined && report.counts.total === 0,
-    evidenceError: parsed.error ?? null,
+    evidenceError: protocolInfo.error ?? parsed.error ?? null,
+    wrapper: readWrapperFacts(evidenceDir, env, protocolInfo.protocol),
     evidenceFiles: readEvidenceFiles(evidenceDir),
   };
 
+  if (!facts.evidenceError && report && report.targetProtocol !== protocolInfo.protocol) {
+    facts.evidenceError = `The CLI report targetProtocol ${report.targetProtocol} does not match the requested protocol ${protocolInfo.protocol}.`;
+  }
   if (!facts.evidenceError && !report) facts.evidenceError = "No usable CLI report was recorded.";
   if (exitCode === null && checkOutcome === "completed") {
     facts.evidenceError = "The CLI exit code is missing or malformed.";
@@ -309,6 +417,7 @@ function readMatrix(matrixJson) {
   }
   const seenIds = new Set();
   const seenPairs = new Set();
+  const normalized = [];
   for (const cell of value.include) {
     if (
       !isObject(cell) ||
@@ -319,14 +428,17 @@ function readMatrix(matrixJson) {
     ) {
       throw new Error("The prepared matrix contains a malformed cell.");
     }
-    const pair = JSON.stringify([cell.engine_ref, cell.pack_ref]);
+    const protocolInfo = parseProtocolValue(cell.protocol);
+    if (protocolInfo.error) throw new Error(`The prepared matrix has an unsupported protocol: ${protocolInfo.error}`);
+    const pair = JSON.stringify([cell.engine_ref, cell.pack_ref, protocolInfo.protocol]);
     if (seenIds.has(cell.cell_id) || seenPairs.has(pair)) {
       throw new Error("The prepared matrix contains duplicate cell identities or reference pairs.");
     }
     seenIds.add(cell.cell_id);
     seenPairs.add(pair);
+    normalized.push({ ...cell, protocol: protocolInfo.protocol });
   }
-  return value.include;
+  return normalized;
 }
 
 function validateCellFacts(facts, expected, actionCommit, artifactDirectory) {
@@ -335,6 +447,13 @@ function validateCellFacts(facts, expected, actionCommit, artifactDirectory) {
   if (facts.cellId !== expected.cell_id) return "The artifact cell identity does not match its matrix entry.";
   if (facts.engineRef !== expected.engine_ref || facts.packRef !== expected.pack_ref) {
     return "The artifact references do not match its matrix entry.";
+  }
+  const factsProtocol = facts.protocol === undefined ? 28 : facts.protocol;
+  if ((factsProtocol !== 28 && factsProtocol !== 30) || factsProtocol !== (expected.protocol ?? 28)) {
+    return "The artifact protocol does not match its matrix entry.";
+  }
+  if (facts.wrapper !== undefined && facts.wrapper !== null && !isObject(facts.wrapper)) {
+    return "The artifact Action-wrapper facts are malformed.";
   }
   if (!nonEmptyString(facts.actionCommit) || facts.actionCommit !== actionCommit) {
     return "The artifact Action commit does not match the workflow commit.";
@@ -537,7 +656,19 @@ export function collectResults({
       continue;
     }
 
-    cells.push({ ...classifyCell(facts, checkedExpectations), facts });
+    const classified = classifyCell(facts, checkedExpectations);
+    if (facts.wrapper) {
+      const wrapperClassified = classifyWrapperCell(facts, checkedExpectations);
+      cells.push({
+        ...classified,
+        wrapperClassification: wrapperClassified.classification,
+        wrapperReason: wrapperClassified.reason,
+        wrapperEvidence: wrapperClassified.evidence,
+        facts,
+      });
+    } else {
+      cells.push({ ...classified, facts });
+    }
   }
 
   if (artifactRoot) {
@@ -556,7 +687,12 @@ export function collectResults({
     issues.push(workflowIssue("artifact-download", "The downloaded cell artifact directory was not provided.", actionCommit, runUrl));
   }
 
-  const hasFailures = issues.length > 0 || cells.some((cell) => shouldFailJob(cell.classification));
+  const hasFailures =
+    issues.length > 0 ||
+    cells.some((cell) =>
+      shouldFailJob(cell.classification) ||
+      (cell.wrapperClassification !== undefined && shouldFailJob(cell.wrapperClassification)),
+    );
   return {
     schemaVersion: 1,
     actionCommit,
