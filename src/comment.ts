@@ -60,6 +60,8 @@ export function buildCommentBody(summary: string, workflow: string, job: string)
  * @param context Event and repository facts, see {@link CommentContext}.
  * @param request Fetch implementation, injectable for tests.
  */
+const COMMENT_REQUEST_TIMEOUT_MS = 15_000;
+
 export async function postPullRequestComment(
   summary: string,
   token: string | undefined,
@@ -78,8 +80,14 @@ export async function postPullRequestComment(
     core.warning("PR comment skipped: no GitHub token available.");
     return;
   }
-  const [owner, repo] = context.repository.split("/");
-  if (!owner || !repo) {
+  const repositoryParts = context.repository.split("/");
+  const [owner, repo] = repositoryParts;
+  if (
+    repositoryParts.length !== 2 ||
+    !owner ||
+    !repo ||
+    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(context.repository)
+  ) {
     core.warning("PR comment skipped: invalid repository context.");
     return;
   }
@@ -95,14 +103,22 @@ export async function postPullRequestComment(
   try {
     let existing: { id: number; body?: string } | undefined;
     for (let page = 1; page <= 10 && !existing; page++) {
-      const response = await request(`${base}/issues/${context.pullRequest}/comments?per_page=100&page=${page}`, { headers });
+      const response = await request(`${base}/issues/${context.pullRequest}/comments?per_page=100&page=${page}`, {
+        headers,
+        signal: AbortSignal.timeout(COMMENT_REQUEST_TIMEOUT_MS),
+      });
       if (!response.ok) throw new Error(`GitHub API HTTP ${response.status}`);
       const comments = (await response.json()) as { id: number; body?: string; user?: { login?: string; type?: string } }[];
       existing = comments.find((comment) => comment.user?.type === "Bot" && comment.body?.startsWith(MARKER + "\n" + identity + "\n"));
       if (comments.length < 100) break;
     }
     const url = existing ? `${base}/issues/comments/${existing.id}` : `${base}/issues/${context.pullRequest}/comments`;
-    const response = await request(url, { method: existing ? "PATCH" : "POST", headers, body: JSON.stringify({ body }) });
+    const response = await request(url, {
+      method: existing ? "PATCH" : "POST",
+      headers,
+      body: JSON.stringify({ body }),
+      signal: AbortSignal.timeout(COMMENT_REQUEST_TIMEOUT_MS),
+    });
     if (!response.ok) core.warning(`PR comment not published: GitHub API HTTP ${response.status}`);
   } catch (error) {
     core.warning(`PR comment not published: ${error instanceof Error ? error.message : "GitHub API error"}`);

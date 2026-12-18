@@ -29,7 +29,7 @@ export const TRUNCATION_NOTICE = "[... earlier output truncated ...]\n";
  * linear in the input length even when a sequence is unterminated.
  */
 const ANSI_PATTERN =
-  /\x1B(?:\[[0-?]*[ -/]*[@-~]|\](?:[^\x07\x1B]|\x1B(?!\\))*(?:\x07|\x1B\\)|\][\s\S]*|[@-Z\\-_])/g;
+  /\x1B(?:\[[0-?]*[ -/]*[@-~]|\](?:[^\x07\x1B]|\x1B(?!\\))*(?:\x07|\x1B\\)|\][^\n]*|[@-Z\\-_])/g;
 
 /**
  * Control characters other than newline (`\n`, \u000A) and tab (`\t`, \u0009).
@@ -49,7 +49,10 @@ export function sanitizeLogText(rawText: string): string {
     typeof (rawText as unknown as { toWellFormed?: () => string }).toWellFormed === "function"
       ? (rawText as unknown as { toWellFormed: () => string }).toWellFormed()
       : Buffer.from(rawText, "utf8").toString("utf8");
-  const noAnsi = wellFormed.replace(ANSI_PATTERN, "").replace(/\x1B/g, "");
+  // Normalize CRLF and standalone CR to LF before stripping controls so
+  // progress output keeps its line boundaries.
+  const normalized = wellFormed.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const noAnsi = normalized.replace(ANSI_PATTERN, "").replace(/\x1B/g, "");
   const cleanControls = noAnsi.replace(CONTROL_CHARS_PATTERN, "");
   return redact(cleanControls);
 }
@@ -68,10 +71,15 @@ export function truncateLogTail(
   let truncated = false;
   let currentText = text;
 
-  const lines = currentText.split("\n");
-  if (lines.length > maxLines) {
-    truncated = true;
-    currentText = lines.slice(-maxLines).join("\n");
+  if (maxLines <= 0) {
+    truncated = currentText !== "";
+    currentText = "";
+  } else {
+    const lines = currentText.split("\n");
+    if (lines.length > maxLines) {
+      truncated = true;
+      currentText = lines.slice(-maxLines).join("\n");
+    }
   }
 
   const noticeBuf = Buffer.from(TRUNCATION_NOTICE, "utf8");
@@ -90,6 +98,11 @@ export function truncateLogTail(
   }
 
   if (truncated) {
+    // When the byte budget cannot fit the truncation notice, return an empty
+    // tail rather than exceeding the caller's limit.
+    if (maxBytes < noticeBytes) {
+      return { text: "", truncated: true };
+    }
     return {
       text: `${TRUNCATION_NOTICE}${currentText}`,
       truncated: true,

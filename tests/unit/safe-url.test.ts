@@ -21,7 +21,7 @@ describe("parseSafeHttpsUrl whitespace and C1 controls", () => {
       const raw = `https://api.github.com/repos${String.fromCharCode(code)}/path`;
       const result = parseSafeHttpsUrl(raw);
       expect(result.url).toBeUndefined();
-      expect(result.reason).toBe("C1 control characters are not allowed in URLs");
+      expect(result.reason).toBe("control characters are not allowed in URLs");
     }
   });
 
@@ -98,5 +98,53 @@ describe("isExactGithubApiUrl (#607)", () => {
     expect(isExactGithubApiUrl("https://api.github.com.attacker.com/repos")).toBe(false);
     expect(isExactGithubApiUrl("http://api.github.com/repos")).toBe(false);
     expect(isExactGithubApiUrl("https://[::1]/repos")).toBe(false);
+  });
+});
+
+describe("safe URL boundary cases (#900)", () => {
+  const c1Controls = Array.from({ length: 32 }, (_, index) => String.fromCodePoint(0x80 + index));
+
+  it.each(c1Controls)("rejects C1 control character U+%s", (character) => {
+    const raw = `https://api.github.com/repos${character}test`;
+    const result = parseSafeHttpsUrl(raw);
+    expect(result.url).toBeUndefined();
+    expect(result.reason).toBe("control characters are not allowed in URLs");
+    expect(isExactGithubApiUrl(raw)).toBe(false);
+  });
+
+  it.each([
+    ["leading space", " https://api.github.com/repos"],
+    ["trailing space", "https://api.github.com/repos "],
+    ["leading tab", "\thttps://api.github.com/repos"],
+    ["trailing newline", "https://api.github.com/repos\n"],
+  ])("rejects %s instead of trimming it", (_name, raw) => {
+    const result = parseSafeHttpsUrl(raw);
+    expect(result.url).toBeUndefined();
+    expect(result.reason).toBe("leading or trailing whitespace is not allowed in URLs");
+    expect(isExactGithubApiUrl(raw)).toBe(false);
+  });
+
+  it("normalizes an explicit default HTTPS port :443 to no port", () => {
+    const result = parseSafeHttpsUrl("https://api.github.com:443/repos/owner/repo");
+    expect(result.url).toBeDefined();
+    expect(result.url?.port).toBe("");
+    expect(result.url?.hostname).toBe("api.github.com");
+    expect(result.reason).toBeUndefined();
+    expect(isExactGithubApiUrl("https://api.github.com:443/repos/owner/repo")).toBe(true);
+  });
+
+  it("rejects non-default ports for safe URLs and GitHub API URLs", () => {
+    expect(parseSafeHttpsUrl("https://api.github.com:8443/repos").reason).toBe("non-default URL ports are not allowed");
+    expect(parseSafeHttpsUrl("https://api.github.com:80/repos").reason).toBe("non-default URL ports are not allowed");
+    expect(isExactGithubApiUrl("https://api.github.com:8443/repos")).toBe(false);
+  });
+
+  it("rejects hostless empty-authority URLs", () => {
+    for (const raw of ["https:///path", "https:///", "https://?"]) {
+      const result = parseSafeHttpsUrl(raw);
+      expect(result.url).toBeUndefined();
+      expect(result.reason).toBe("a non-empty URL authority is required");
+      expect(isExactGithubApiUrl(raw)).toBe(false);
+    }
   });
 });
