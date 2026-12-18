@@ -12,7 +12,12 @@ vi.mock("@actions/core", async (importOriginal) => {
 });
 
 import type { AnnotationProperties } from "@actions/core";
-import { emitAnnotations, emitExecutionFailureAnnotation, emitExitFailureAnnotation } from "../../src/annotations";
+import {
+  emitAnnotations,
+  emitBaselineFailureAnnotation,
+  emitExecutionFailureAnnotation,
+  emitExitFailureAnnotation,
+} from "../../src/annotations";
 import { report, result } from "./helpers";
 
 afterEach(() => {
@@ -216,5 +221,22 @@ describe("emitExitFailureAnnotation", () => {
     expect(properties?.file).toBeUndefined();
     expect(properties?.startLine).toBeUndefined();
     expect(properties?.endLine).toBeUndefined();
+  });
+});
+describe("emitBaselineFailureAnnotation hostile input (#894)", () => {
+  it("neutralises workflow-command-like text and strips ANSI sequences", () => {
+    emitBaselineFailureAnnotation("bad ::error::file=evil:: title=\u001b[31mred\u001b[0m");
+    expect(errorMock).toHaveBeenCalledTimes(1);
+    const message = String(errorMock.mock.calls[0]?.[0]);
+    expect(message).toContain("baseline validation failed");
+    expect(message).not.toContain("::error::");
+    expect(message).not.toContain("\u001b[");
+  });
+
+  it("bounds diagnostic content longer than 8 KiB", () => {
+    emitBaselineFailureAnnotation("x".repeat(20 * 1024));
+    const message = String(errorMock.mock.calls[0]?.[0]);
+    expect(Buffer.byteLength(message, "utf8")).toBeLessThan(10 * 1024);
+    expect(message).toContain("earlier output truncated");
   });
 });

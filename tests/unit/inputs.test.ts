@@ -1593,6 +1593,25 @@ describe("boolean inputs validation (#654)", () => {
   });
 });
 
+describe("maskRpcUrlSecrets percent-encoded query values (#894)", () => {
+  beforeEach(clearInputs);
+  afterEach(clearInputs);
+
+  it("handles a value that decodes to a trailing percent sign without throwing", () => {
+    process.env["INPUT_RPC-URL"] = "https://example.com/soroban/rpc?q=100%25";
+    expect(() => getInputs()).not.toThrow();
+    expect(setSecretMock).toHaveBeenCalledWith("100%");
+    expect(setSecretMock).toHaveBeenCalledWith("https://example.com/soroban/rpc?q=100%25");
+  });
+
+  it("does not double-decode percent-encoded values", () => {
+    process.env["INPUT_RPC-URL"] = "https://example.com/soroban/rpc?q=100%2525";
+    getInputs();
+    expect(setSecretMock).toHaveBeenCalledWith("100%25");
+    expect(setSecretMock).not.toHaveBeenCalledWith("100%");
+  });
+});
+
 describe("validateFixturesDir base directory (#790)", () => {
   it("resolves a relative fixtures dir against the configured working directory", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "canary-fixtures-base-"));

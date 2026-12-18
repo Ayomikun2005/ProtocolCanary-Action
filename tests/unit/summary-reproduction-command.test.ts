@@ -330,3 +330,13 @@ describe("renderExecutionFailureMarkdown (issue #737)", () => {
     expect(output).not.toContain(TRUNCATION_NOTICE);
   });
 });
+describe("reproduction command network-passphrase redaction (#894)", () => {
+  it("does not expose a passphrase passed in either argument form", () => {
+    const space = renderReproductionCommand(["check", "--network-passphrase", "do-not-print-this"]);
+    expect(space).not.toContain("do-not-print-this");
+    expect(space).toContain("[REDACTED]");
+    const equals = renderReproductionCommand(["check", "--network-passphrase=do-not-print-this-either"]);
+    expect(equals).not.toContain("do-not-print-this-either");
+    expect(equals).toContain("--network-passphrase=[REDACTED]");
+  });
+});

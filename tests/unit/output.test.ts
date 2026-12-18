@@ -642,6 +642,18 @@ describe("describeExitCode", () => {
     expect(describeExitCode(-1).category).toBe("unknown");
   });
 });
+describe("parseReport hostile and optional shapes (#894)", () => {
+  it("rejects a top-level JSON array", () => {
+    expect(() => parseReport("[]")).toThrow(InvalidReportError);
+    expect(() => parseReport('[{"schemaVersion":1}]')).toThrow(InvalidReportError);
+  });
+
+  it("validates counts when counts.skipped is absent", () => {
+    const bad = { ...JSON.parse(VALID_REPORT), counts: { total: 5, passed: 5, failed: 0, warnings: 0, errors: 0 } };
+    expect(() => parseReport(JSON.stringify(bad))).toThrow(/disagrees with results\/skipped/);
+  });
+});
+
 describe("report validation hardening (#879, #880, #881)", () => {
   interface MutableReport {
     counts: { total: number; passed: number; failed: number; warnings: number; errors: number; skipped?: number };

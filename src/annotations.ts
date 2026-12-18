@@ -101,7 +101,8 @@ export function emitExecutionFailureAnnotation(reason: string, diagnostic?: stri
  * failure is in the comparison input, not the engine.
  */
 export function emitBaselineFailureAnnotation(reason: string): void {
-  core.error(`Protocol Canary baseline validation failed: ${reason}`, { title: TITLE });
+  const detail = formatSafeDiagnosticTail(reason).trim();
+  core.error(`Protocol Canary baseline validation failed: ${detail}`, { title: TITLE });
 }
 
 /**
