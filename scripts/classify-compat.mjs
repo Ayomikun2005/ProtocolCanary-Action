@@ -288,6 +288,12 @@ export function formatCellRow(cell) {
     "unexpected-pass": "🔄",
   };
   const icon = statusIcon[cell.classification] ?? "❓";
+  if (cell.wrapperClassification !== undefined && cell.wrapperClassification !== null) {
+    const wrapperIcon = statusIcon[cell.wrapperClassification] ?? "❓";
+    const reason = `${cell.reason}${cell.wrapperReason ? `\n${cell.wrapperReason}` : ""}`;
+    const evidence = `${cell.evidence}${cell.wrapperEvidence ? `\n${cell.wrapperEvidence}` : ""}`;
+    return `| ${escapeTableCell(cell.engineRef, 255)} | ${escapeTableCell(cell.packRef, 255)} | ${icon} ${escapeTableCell(cell.classification, 64)} | ${wrapperIcon} ${escapeTableCell(cell.wrapperClassification, 64)} | ${escapeTableCell(reason)} | ${escapeTableCell(evidence)} |`;
+  }
   return `| ${escapeTableCell(cell.engineRef, 255)} | ${escapeTableCell(cell.packRef, 255)} | ${icon} ${escapeTableCell(cell.classification, 64)} | ${escapeTableCell(cell.reason)} | ${escapeTableCell(cell.evidence)} |`;
 }
 
@@ -298,7 +304,12 @@ export function formatCellRow(cell) {
  * @returns {string}
  */
 export function formatResultsTable(cells) {
-  const header = "| Engine | Pack | Classification | Reason | Evidence |\n|---|---|---|---|---|";
+  const hasWrapper = cells.some(
+    (cell) => cell.wrapperClassification !== undefined && cell.wrapperClassification !== null,
+  );
+  const header = hasWrapper
+    ? "| Engine | Pack | Classification | Wrapper | Reason | Evidence |\n|---|---|---|---|---|---|"
+    : "| Engine | Pack | Classification | Reason | Evidence |\n|---|---|---|---|---|";
   const rows = cells.map(formatCellRow).join("\n");
   return `${header}\n${rows}`;
 }
